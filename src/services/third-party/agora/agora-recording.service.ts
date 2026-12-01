@@ -7,6 +7,7 @@ import { Podcast } from 'src/entity/podcast.entity';
 import { AgoraStopResponseDto } from 'src/dto/agora-stop-response.dto';
 import { VideoRepository } from 'src/repositories/video.repository';
 import { VideoDto } from 'src/dto/video.dto';
+import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { VideoQueueService } from 'src/services/video-queue.service';
 
 @Injectable()
@@ -19,6 +20,7 @@ export class AgoraRecordingService {
     private podcastRepository: PodcastRepository,
     private videoRepository: VideoRepository,
     private videoQueueService: VideoQueueService,
+    private agoraStreamRepository: AgoraStreamRepository,
   ) {}
 
   async getResourceId(channelName: string, userId: string) {
@@ -131,6 +133,7 @@ export class AgoraRecordingService {
     return data.sid;
   }
 
+  /** Ends the recording and saves it as a video, for whoever the live was set to. */
   async stopRecording(channelName: string): Promise<string | undefined> {
     const podcast = await this.podcastRepository.getPodcast(channelName);
     const url = `${this.baseUrl}/${process.env.AGORA_APP_ID}/cloud_recording/resourceid/${encodeURIComponent(podcast.resourceId)}/sid/${podcast.sid}/mode/mix/stop`;
@@ -161,9 +164,16 @@ export class AgoraRecordingService {
       throw new Error('Recording stopped but no MP4 file found');
     }
 
+    const stream =
+      await this.agoraStreamRepository.findByChannelName(channelName);
     const videoDto = {
       user: podcast.auth0UserId,
       videoPath: videoPath,
+      ...(stream && {
+        visibility: stream.visibility,
+        rentPriceCents: stream.rentPriceCents,
+        buyPriceCents: stream.buyPriceCents,
+      }),
     } as VideoDto;
     //console.log('creating s3 video record: ', videoDto);
     await this.videoRepository.create(videoDto);

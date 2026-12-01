@@ -3,6 +3,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Patch,
   Post,
   Param,
   Query,
@@ -16,7 +17,11 @@ import { OptionalUser } from './../../auth/optional-user.decorator';
 import { OptionalJwtAuthGuard } from './../../auth/optional-jwt-auth.guard';
 import { UserModel } from 'src/models/user.model';
 import { VideoService } from 'src/services/video.service';
-import { VideoDto } from 'src/dto/video.dto';
+import {
+  UpdateVideoVisibilityDto,
+  VideoDto,
+  VideoVisibilityDto,
+} from 'src/dto/video.dto';
 import { IvsService } from 'src/services/third-party/ivs.services';
 
 @Controller('video')
@@ -46,8 +51,12 @@ export class VideoController {
 
   @Get('user/:id')
   @Public()
-  async getUserVideos(@Param('id') id: string): Promise<VideoDto[]> {
-    return await this.videoService.getDbVideosByUserId(id);
+  @UseGuards(OptionalJwtAuthGuard)
+  async getUserVideos(
+    @OptionalUser() user: UserModel | null,
+    @Param('id') id: string,
+  ): Promise<VideoDto[]> {
+    return await this.videoService.getDbVideosByUserId(id, user?.userId);
   }
 
   @Get('status')
@@ -90,6 +99,18 @@ export class VideoController {
       user: user.userId,
       videoPath: body.key,
     });
+  }
+
+  /** PATCH /video/42/visibility { visibility, rentPriceCents?, buyPriceCents? } */
+  @Patch(':id/visibility')
+  async setVisibility(
+    @User() user: UserModel,
+    @Param('id') id: string,
+    @Body() body: UpdateVideoVisibilityDto,
+  ): Promise<VideoVisibilityDto> {
+    const videoId = this.parseVideoId(id);
+    if (videoId === null) throw new NotFoundException('Video not found');
+    return await this.videoService.setVisibility(videoId, user.userId, body);
   }
 
   @Delete(':id')

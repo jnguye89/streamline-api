@@ -1,40 +1,49 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { VideoDto } from 'src/dto/video.dto';
+import { VideoDto, VideoVisibilityDto } from 'src/dto/video.dto';
 import { Video, VideoStatus } from 'src/entity/video.entity';
-import { In, Repository } from 'typeorm';
+import { VideoVisibility } from 'src/enums/video-visibility.enum';
+import { In, Not, Repository } from 'typeorm';
 
 @Injectable()
 export class VideoRepository {
   constructor(
     @InjectRepository(Video) private readonly videoRepo: Repository<Video>,
-  ) { }
+  ) {}
 
   async create(videoDto: VideoDto): Promise<VideoDto> {
     // make sure it doesn't already exist
     const entity = await this.videoRepo.find({
       where: {
-        videoPath: videoDto.videoPath
-      }
-    })
+        videoPath: videoDto.videoPath,
+      },
+    });
 
     if (entity.length > 0) {
       return { ...entity[0] };
     }
     // const entity = this.mapper
-    const video = this.videoRepo.create(
-      { ...videoDto }
-    );
-    const savedVideo = await this.videoRepo.save(video)
+    const video = this.videoRepo.create({ ...videoDto });
+    const savedVideo = await this.videoRepo.save(video);
     return { ...savedVideo };
   }
 
   async findByVideoPath(path: string): Promise<VideoDto> {
-    var result = await this.videoRepo.findOne({
-      where: [{ videoPath: path },
-      { processedPath: path }]
+    const result = await this.videoRepo.findOne({
+      where: [{ videoPath: path }, { processedPath: path }],
     });
     return { ...result } as VideoDto;
+  }
+
+  /** Whether a stored file, original or processed, belongs to someone else's video (deleted ones too). */
+  async isPathOwnedByAnother(path: string, userId: string): Promise<boolean> {
+    return this.videoRepo.exists({
+      where: [
+        { videoPath: path, user: Not(userId) },
+        { processedPath: path, user: Not(userId) },
+      ],
+      withDeleted: true,
+    });
   }
 
   async findAll(): Promise<VideoDto[]> {
@@ -43,8 +52,8 @@ export class VideoRepository {
   }
 
   async findAllByUserId(userId: string): Promise<VideoDto[]> {
-    var result = await this.videoRepo.find({ where: { user: userId } });
-    return [...result]
+    const result = await this.videoRepo.find({ where: { user: userId } });
+    return [...result];
   }
 
   /** Fetches videos by id, preserving the given order and silently dropping ids that no longer exist (e.g. soft-deleted). */
@@ -58,8 +67,12 @@ export class VideoRepository {
       .map((video) => ({ ...video }));
   }
 
-  async findAllIds(): Promise<number[]> {
-    const rows = await this.videoRepo.find({ select: ['id'] });
+  /** Every video the feed may serve: all but the private ones. */
+  async findFeedIds(): Promise<number[]> {
+    const rows = await this.videoRepo.find({
+      select: ['id'],
+      where: { visibility: Not(VideoVisibility.PRIVATE) },
+    });
     return rows.map((row) => row.id);
   }
 
@@ -82,6 +95,10 @@ export class VideoRepository {
       })
       .where('deletedAt IS NULL')
       .execute();
+  }
+
+  async updateVisibility({ id, ...values }: VideoVisibilityDto): Promise<void> {
+    await this.videoRepo.update({ id }, values);
   }
 
   async softDelete(id: number): Promise<void> {
