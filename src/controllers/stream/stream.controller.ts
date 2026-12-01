@@ -16,10 +16,12 @@ import { OptionalUser } from 'src/auth/optional-user.decorator';
 import { Public } from 'src/auth/public.decorator';
 import { User } from 'src/auth/user.decorator';
 import { MultistreamStatusDto } from 'src/dto/multistream.dto';
+import { UpdateVideoVisibilityDto } from 'src/dto/video.dto';
 import { UserDto } from 'src/dto/user.dto';
 import { AgoraStream } from 'src/entity/agora-stream.entity';
 import { Stream } from 'src/entity/stream.entity';
 import { StreamPlatform } from 'src/enums/stream-platform.enum';
+import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { ModerationRepository } from 'src/repositories/moderation.repository';
 import { MultistreamService } from 'src/services/multistream.service';
@@ -28,6 +30,7 @@ import { AgoraRecordingService } from 'src/services/third-party/agora/agora-reco
 import { MAX_LAYOUT_PEOPLE } from 'src/services/third-party/agora/agora-media-push.service';
 import { AgoraTokenService } from 'src/services/third-party/agora/agora-token.service';
 import { UserService } from 'src/services/user.service';
+import { resolveVisibility } from 'src/services/video-visibility';
 
 @Controller('stream')
 export default class StreamController {
@@ -113,6 +116,8 @@ export default class StreamController {
       multistream?: StreamPlatform[];
       /** Podcast guests already on the call, tiled beside the host. */
       guestUids?: number[];
+      /** Who can watch; its recording gets the same. Left out: stays as it was (free at first). */
+      whoCanWatch?: UpdateVideoVisibilityDto;
     },
   ): Promise<{ ok: true; multistream: MultistreamStatusDto[] }> {
     const channelName = this.requireChannelName(dto?.channelName);
@@ -126,6 +131,14 @@ export default class StreamController {
     }
     if (stream.user.auth0UserId !== user.userId) {
       throw new ForbiddenException('Stream belongs to another user');
+    }
+    if (dto.whoCanWatch !== undefined) {
+      const whoCanWatch = resolveVisibility(dto.whoCanWatch, stream);
+      // The live would still be public, so don't pretend.
+      if (whoCanWatch.visibility === VideoVisibility.PRIVATE) {
+        throw new BadRequestException('Private lives are not available yet');
+      }
+      Object.assign(stream, whoCanWatch);
     }
     stream.status = 'live';
     await this.agoraStreamRepository.save(stream);

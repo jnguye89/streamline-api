@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import { User } from './user.entity';
 
 @Entity()
@@ -33,6 +34,23 @@ export class AgoraStream {
   @Index()
   @Column({ length: 16 })
   status!: 'created' | 'live' | 'ended' | 'error';
+
+  /**
+   * Who can watch, as chosen before going live, with prices in US cents. Given to
+   * the recording when the live ends. The live itself is open to everyone for now.
+   */
+  @Column({
+    type: 'enum',
+    enum: VideoVisibility,
+    default: VideoVisibility.FREE,
+  })
+  visibility!: VideoVisibility;
+
+  @Column({ type: 'int', nullable: true })
+  rentPriceCents?: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  buyPriceCents?: number | null;
 
   @CreateDateColumn({ type: 'timestamp', name: 'created_at' })
   createdAt!: Date;

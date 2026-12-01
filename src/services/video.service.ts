@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -13,7 +14,13 @@ import { VideoLikeRepository } from 'src/repositories/video-like.repository';
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { YoutubeVideoCacheRepository } from 'src/repositories/youtube-video-cache.repository';
 import { Video } from 'src/entity/video.entity';
-import { VideoDto } from 'src/dto/video.dto';
+import {
+  UpdateVideoVisibilityDto,
+  VideoDto,
+  VideoVisibilityDto,
+} from 'src/dto/video.dto';
+import { VideoVisibility } from 'src/enums/video-visibility.enum';
+import { resolveVisibility } from './video-visibility';
 import { YoutubeVideoDto } from 'src/dto/youtube-video.dto';
 
 const DEFAULT_FEED_LIMIT = 20;
@@ -22,6 +29,14 @@ const YOUTUBE_SHARE_RATIO = 0.25;
 
 function randomEngagementAmount(): number {
   return Math.floor(Math.random() * 100) + 1;
+}
+
+/** Private videos are for their owner; everyone else is treated as if they don't exist. */
+function canWatch(video: VideoDto, userId?: string): boolean {
+  return (
+    video.visibility !== VideoVisibility.PRIVATE ||
+    (!!userId && video.user === userId)
+  );
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -66,7 +81,7 @@ export class VideoService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const ids = await this.videoRepository.findAllIds();
+    const ids = await this.videoRepository.findFeedIds();
     await this.videoFeedRepository.seedMasterSet(ids);
   }
 
@@ -91,13 +106,15 @@ export class VideoService implements OnModuleInit {
     const ids = userId
       ? await this.videoFeedRepository.popRandomUnseen(userId, s3Slots)
       : await this.videoFeedRepository.popRandom(s3Slots);
-    // Leave out what this viewer blocked or reported. The page can come back a little short.
+    // Leave out what this viewer blocked or reported, and private videos (their own
+    // too: this is the public feed). The page can come back a little short.
     const [found, hidden] = await Promise.all([
       this.videoRepository.findByIds(ids),
       this.moderationRepository.hiddenFor(userId),
     ]);
     const videos = found.filter(
       (video) =>
+        video.visibility !== VideoVisibility.PRIVATE &&
         !hidden.blockedUserIds.has(video.user) &&
         !hidden.reportedVideoIds.has(video.id as number),
     );
@@ -145,11 +162,12 @@ export class VideoService implements OnModuleInit {
    * matters for a client-side deep link to one exact video (e.g. the
    * "back to the video I was watching" flow after visiting a profile page)
    * that can't just wait for it to randomly turn up. Null if the video
-   * doesn't exist (deleted, or a bad id).
+   * doesn't exist (deleted, or a bad id), or is private and not the
+   * viewer's. Admins may open a private one, to judge a report about it.
    */
   async getVideoById(id: number, userId?: string): Promise<VideoDto | null> {
     const [video] = await this.videoRepository.findByIds([id]);
-    if (!video) return null;
+    if (!video || (!canWatch(video, userId) && !isAdmin(userId))) return null;
 
     let resumeTimestamp = 0;
     let liked = false;
@@ -178,7 +196,7 @@ export class VideoService implements OnModuleInit {
     if (!progress) return null;
 
     const [video] = await this.videoRepository.findByIds([progress.videoId]);
-    if (!video) return null;
+    if (!video || !canWatch(video, userId)) return null;
 
     const likedIds = await this.videoLikeRepository.findLikedVideoIds(userId, [
       progress.videoId,
@@ -223,9 +241,17 @@ export class VideoService implements OnModuleInit {
     return await this.videoRepository.findByVideoPath(videoPath);
   }
 
-  async getDbVideosByUserId(userId: string): Promise<VideoDto[]> {
+  /** A profile's videos, as the viewer (undefined: signed out) may see them. */
+  async getDbVideosByUserId(
+    userId: string,
+    viewerId?: string,
+  ): Promise<VideoDto[]> {
     const videos = await this.videoRepository.findAllByUserId(userId);
-    return Promise.all(videos.map((video) => this.attachSignedUrls(video)));
+    return Promise.all(
+      videos
+        .filter((video) => canWatch(video, viewerId))
+        .map((video) => this.attachSignedUrls(video)),
+    );
   }
 
   private async attachSignedUrls(video: VideoDto): Promise<VideoDto> {
@@ -237,6 +263,27 @@ export class VideoService implements OnModuleInit {
       video.processedPath,
     );
     return { ...video, videoPath, processedPath } as VideoDto;
+  }
+
+  /** Who can watch, and the rent/buy prices. Owner only. */
+  async setVisibility(
+    id: number,
+    userId: string,
+    update: UpdateVideoVisibilityDto,
+  ): Promise<VideoVisibilityDto> {
+    const [video] = await this.videoRepository.findByIds([id]);
+    if (!video) throw new NotFoundException('Video not found');
+    if (video.user !== userId) {
+      throw new ForbiddenException('Only the owner can change this video');
+    }
+    const next = { id, ...resolveVisibility(update, video) };
+    await this.videoRepository.updateVisibility(next);
+    if (next.visibility === VideoVisibility.PRIVATE) {
+      await this.videoFeedRepository.removeVideo(id);
+    } else {
+      await this.videoFeedRepository.addVideo(id);
+    }
+    return next;
   }
 
   /** Deletes a video for its owner, or for an admin. */
@@ -255,8 +302,24 @@ export class VideoService implements OnModuleInit {
   }
 
   async uploadVideoToDb(video: VideoDto): Promise<VideoDto> {
+    if (typeof video.videoPath !== 'string' || !video.videoPath) {
+      throw new BadRequestException('key is required');
+    }
+    // Registering someone else's file would hand out fresh links to it, even once private.
+    if (
+      await this.videoRepository.isPathOwnedByAnother(
+        video.videoPath,
+        video.user,
+      )
+    ) {
+      throw new ForbiddenException('That file belongs to another video');
+    }
     const saved = await this.videoRepository.create(video);
-    if (saved.id !== undefined) {
+    // Posting the same file again returns the existing video, which may be private.
+    if (
+      saved.id !== undefined &&
+      saved.visibility !== VideoVisibility.PRIVATE
+    ) {
       await this.videoFeedRepository.addVideo(saved.id);
     }
     return saved;
