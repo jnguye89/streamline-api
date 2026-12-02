@@ -19,6 +19,8 @@ export class VideoDto {
   rentPriceCents?: number | null;
   buyPriceCents?: number | null;
   thumbnailUrl?: string;
+  /** Seconds; null until it's been read. */
+  durationSeconds?: number | null;
   /** Set only for source: 'YOUTUBE' entries, which have no DB id. */
   externalId?: string;
   /** Set only for source: 'YOUTUBE' entries — link to the video on youtube.com, for a "watch on YouTube" link. videoPath is the embeddable URL to actually play it. */

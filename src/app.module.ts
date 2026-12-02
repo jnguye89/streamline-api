@@ -92,6 +92,10 @@ import { Multistream } from './entity/multistream.entity';
 import { MultistreamRepository } from './repositories/multistream.repository';
 import { MultistreamService } from './services/multistream.service';
 import { AgoraMediaPushService } from './services/third-party/agora/agora-media-push.service';
+import { Channel } from './entity/channel.entity';
+import { ChannelRepository } from './repositories/channel.repository';
+import { ChannelService } from './services/channel.service';
+import { ChannelController } from './controllers/channel.controller';
 
 @Module({
   imports: [
@@ -162,6 +166,7 @@ import { AgoraMediaPushService } from './services/third-party/agora/agora-media-
       Multistream,
       Report,
       UserBlock,
+      Channel,
     ]),
   ],
   controllers: [
@@ -180,6 +185,7 @@ import { AgoraMediaPushService } from './services/third-party/agora/agora-media-
     YoutubeChannelController,
     ChessController,
     ModerationController,
+    ChannelController,
   ],
   providers: [
     RedisClientService,
@@ -193,6 +199,8 @@ import { AgoraMediaPushService } from './services/third-party/agora/agora-media-
     VoximplantService,
     VoxAuthService,
     VideoService,
+    ChannelRepository,
+    ChannelService,
     StreamService,
     ListenService,
     JwtStrategy,

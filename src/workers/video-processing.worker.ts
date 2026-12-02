@@ -149,6 +149,8 @@ export class VideoProcessingProcessor extends WorkerHost {
         outputPath,
       );
 
+      await this.recordDuration(originalKey, outputPath);
+
       console.log('Uploading processed video...');
       await this.uploadToS3(outputPath, processedKey);
 
@@ -208,6 +210,8 @@ export class VideoProcessingProcessor extends WorkerHost {
       console.log('Running FFmpeg...');
       await this.runFfmpeg(inputPath, outputPath);
 
+      await this.recordDuration(originalKey, outputPath);
+
       console.log('Uploading processed video...');
       await this.uploadToS3(outputPath, processedKey);
 
@@ -230,6 +234,22 @@ export class VideoProcessingProcessor extends WorkerHost {
     } finally {
       this.safeDeleteFile(inputPath);
       this.safeDeleteFile(outputPath);
+    }
+  }
+
+  /** Saves how long the video is, for channels. A video whose length can't be read still publishes. */
+  private async recordDuration(videoPath: string, filePath: string) {
+    try {
+      const seconds = await new Promise<number | undefined>((resolve, reject) =>
+        ffmpeg.ffprobe(filePath, (err, data) =>
+          err ? reject(err) : resolve(Number(data.format?.duration)),
+        ),
+      );
+      if (seconds && Number.isFinite(seconds) && seconds > 0) {
+        await this.videoRepository.setDurationByPath(videoPath, seconds);
+      }
+    } catch (err) {
+      console.warn('Could not read video duration:', videoPath, err);
     }
   }
 
