@@ -60,6 +60,13 @@ export class Video {
   @Column({ type: 'int', nullable: true })
   buyPriceCents?: number | null;
 
+  /**
+   * Length in seconds. Read by the processing worker, or reported by the owner's app for videos
+   * that were never processed. Null until either has happened.
+   */
+  @Column({ type: 'float', nullable: true })
+  durationSeconds?: number | null;
+
   /** Set automatically on INSERT */
   @CreateDateColumn({ type: 'timestamp', name: 'created_at' })
   createdAt!: Date;

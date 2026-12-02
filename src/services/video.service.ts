@@ -22,6 +22,7 @@ import {
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import { resolveVisibility } from './video-visibility';
 import { YoutubeVideoDto } from 'src/dto/youtube-video.dto';
+import { ChannelRepository } from 'src/repositories/channel.repository';
 
 const DEFAULT_FEED_LIMIT = 20;
 const MAX_FEED_LIMIT = 100;
@@ -78,6 +79,7 @@ export class VideoService implements OnModuleInit {
     private videoFeedRepository: VideoFeedRepository,
     private youtubeVideoCacheRepository: YoutubeVideoCacheRepository,
     private moderationRepository: ModerationRepository,
+    private channelRepository: ChannelRepository,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -254,6 +256,11 @@ export class VideoService implements OnModuleInit {
     );
   }
 
+  /** A video with links that play it, for anything that hands videos to a player. */
+  async withPlaybackUrls(video: VideoDto): Promise<VideoDto> {
+    return { ...(await this.attachSignedUrls(video)), source: 'S3' };
+  }
+
   private async attachSignedUrls(video: VideoDto): Promise<VideoDto> {
     const videoPath = await this.s3Service.getSignedUrl(video.videoPath);
     if (!video.processedPath) {
@@ -283,6 +290,12 @@ export class VideoService implements OnModuleInit {
     } else {
       await this.videoFeedRepository.addVideo(id);
     }
+    await this.channelRepository.syncVideo(
+      userId,
+      id,
+      next.visibility,
+      video.visibility,
+    );
     return next;
   }
 
@@ -294,6 +307,7 @@ export class VideoService implements OnModuleInit {
       throw new ForbiddenException('Only the owner can delete this video');
     }
     await this.deleteVideo(id);
+    await this.channelRepository.removeVideo(video.user, id);
   }
 
   async deleteVideo(id: number): Promise<void> {
@@ -314,6 +328,9 @@ export class VideoService implements OnModuleInit {
     ) {
       throw new ForbiddenException('That file belongs to another video');
     }
+    const existed =
+      (await this.videoRepository.findByVideoPath(video.videoPath)).id !==
+      undefined;
     const saved = await this.videoRepository.create(video);
     // Posting the same file again returns the existing video, which may be private.
     if (
@@ -321,6 +338,15 @@ export class VideoService implements OnModuleInit {
       saved.visibility !== VideoVisibility.PRIVATE
     ) {
       await this.videoFeedRepository.addVideo(saved.id);
+      // A new upload is free: on the channel too, if its owner asked for that.
+      if (!existed) {
+        await this.channelRepository.syncVideo(
+          video.user,
+          saved.id,
+          saved.visibility ?? VideoVisibility.FREE,
+          undefined,
+        );
+      }
     }
     return saved;
   }

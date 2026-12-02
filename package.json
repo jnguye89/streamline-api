@@ -21,7 +21,9 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "start:worker:prod": "node -r tsconfig-paths/register dist/worker.js"
+    "start:worker:prod": "node -r tsconfig-paths/register dist/worker.js",
+    "backfill:durations": "ts-node -r tsconfig-paths/register src/scripts/backfill-durations.ts",
+    "backfill:durations:prod": "node -r tsconfig-paths/register dist/scripts/backfill-durations.js"
   },
   "dependencies": {
     "@aws-sdk/client-ivs": "^3.830.0",

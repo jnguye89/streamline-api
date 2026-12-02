@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { VideoDto, VideoVisibilityDto } from 'src/dto/video.dto';
 import { Video, VideoStatus } from 'src/entity/video.entity';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
-import { In, Not, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 
 @Injectable()
 export class VideoRepository {
@@ -99,6 +99,49 @@ export class VideoRepository {
 
   async updateVisibility({ id, ...values }: VideoVisibilityDto): Promise<void> {
     await this.videoRepo.update({ id }, values);
+  }
+
+  /** Records lengths the owner's app read, only for their own videos that don't have one yet. */
+  async fillMissingDurations(
+    userId: string,
+    durations: Map<number, number>,
+  ): Promise<void> {
+    await Promise.all(
+      [...durations].map(([id, durationSeconds]) =>
+        this.videoRepo.update(
+          { id, user: userId, durationSeconds: IsNull() },
+          { durationSeconds },
+        ),
+      ),
+    );
+  }
+
+  /** Videos with no length saved yet (not deleted ones), oldest first. */
+  async findMissingDurations(
+    limit?: number,
+  ): Promise<Pick<Video, 'id' | 'videoPath' | 'processedPath'>[]> {
+    return this.videoRepo.find({
+      select: ['id', 'videoPath', 'processedPath'],
+      where: { durationSeconds: IsNull() },
+      order: { id: 'ASC' },
+      take: limit,
+    });
+  }
+
+  /** Saves a length, unless one was saved in the meantime. */
+  async setMissingDuration(id: number, durationSeconds: number): Promise<void> {
+    await this.videoRepo.update(
+      { id, durationSeconds: IsNull() },
+      { durationSeconds },
+    );
+  }
+
+  /** The length the processing worker read from the file. */
+  async setDurationByPath(
+    videoPath: string,
+    durationSeconds: number,
+  ): Promise<void> {
+    await this.videoRepo.update({ videoPath }, { durationSeconds });
   }
 
   async softDelete(id: number): Promise<void> {

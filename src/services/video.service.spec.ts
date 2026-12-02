@@ -18,7 +18,9 @@ describe('VideoService: who can watch', () => {
     findFeedIds: jest.Mock;
     isPathOwnedByAnother: jest.Mock;
     create: jest.Mock;
+    findByVideoPath: jest.Mock;
   };
+  let channels: { syncVideo: jest.Mock; removeVideo: jest.Mock };
   let feed: {
     addVideo: jest.Mock;
     removeVideo: jest.Mock;
@@ -44,6 +46,11 @@ describe('VideoService: who can watch', () => {
       findFeedIds: jest.fn(() => Promise.resolve([1, 2])),
       isPathOwnedByAnother: jest.fn(() => Promise.resolve(false)),
       create: jest.fn(() => Promise.resolve(video)),
+      findByVideoPath: jest.fn(() => Promise.resolve({})),
+    };
+    channels = {
+      syncVideo: jest.fn(() => Promise.resolve()),
+      removeVideo: jest.fn(() => Promise.resolve()),
     };
     feed = {
       addVideo: jest.fn(() => Promise.resolve()),
@@ -72,6 +79,7 @@ describe('VideoService: who can watch', () => {
             reportedVideoIds: new Set(),
           }),
       } as never,
+      channels as never,
     );
   });
 
@@ -145,6 +153,34 @@ describe('VideoService: who can watch', () => {
     await expect(service.getVideoById(7)).resolves.toMatchObject({ id: 7 });
     await expect(service.getDbVideosByUserId(owner)).resolves.toHaveLength(1);
     await expect(service.getAllVideos()).resolves.toHaveLength(1);
+  });
+
+  describe('and the owner’s channel', () => {
+    it('hears about a change of who can watch', async () => {
+      await service.setVisibility(7, owner, {
+        visibility: VideoVisibility.PRIVATE,
+      });
+      expect(channels.syncVideo).toHaveBeenCalledWith(
+        owner,
+        7,
+        VideoVisibility.PRIVATE,
+        VideoVisibility.FREE,
+      );
+    });
+
+    it('hears about a new upload, but not the same file posted again', async () => {
+      await service.uploadVideoToDb({ user: owner, videoPath: 'a.mp4' });
+      expect(channels.syncVideo).toHaveBeenCalledWith(
+        owner,
+        7,
+        VideoVisibility.FREE,
+        undefined,
+      );
+      channels.syncVideo.mockClear();
+      repo.findByVideoPath.mockResolvedValue(video);
+      await service.uploadVideoToDb({ user: owner, videoPath: 'a.mp4' });
+      expect(channels.syncVideo).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses a file that belongs to another video', async () => {
