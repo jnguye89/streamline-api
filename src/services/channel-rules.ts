@@ -5,6 +5,11 @@ import { VideoVisibility } from 'src/enums/video-visibility.enum';
 
 export const DEFAULT_LOOP_MIN_SECONDS = 6 * 60 * 60;
 export const MAX_CHANNEL_VIDEOS = 500;
+export const MAX_CHANNELS_PER_USER = 20;
+export const MAX_CHANNEL_NUMBER = 999;
+/** How many free numbers to suggest for a new channel. */
+export const SUGGESTED_NUMBERS = 4;
+const MAX_NAME_LENGTH = 20;
 // Anything longer than this from the app is a misread, not a video.
 const MAX_REPORTED_SECONDS = 48 * 60 * 60;
 
@@ -82,6 +87,11 @@ export function checkUpdateShape(update: UpdateChannelDto | null | undefined) {
       throw new BadRequestException(`${key} must be true or false`);
     }
   }
+  if (update.number !== undefined && !isChannelNumber(update.number)) {
+    throw new BadRequestException(
+      `A channel number is 1 to ${MAX_CHANNEL_NUMBER}`,
+    );
+  }
   if (update.videoIds !== undefined) {
     const ids = update.videoIds;
     if (
@@ -120,4 +130,48 @@ export function reportedDurations(
     }
   }
   return result;
+}
+
+/**
+ * What a user's channels are called, before the number: the first run of letters in their name,
+ * capitalized ("hashem27" → "Hashem"). "Channel" when there are no letters to go on.
+ */
+export function channelBaseName(username: string | null | undefined): string {
+  const word = (username ?? '').match(/\p{L}+/u)?.[0] ?? '';
+  if (!word) return 'Channel';
+  const cut = word.slice(0, MAX_NAME_LENGTH);
+  return cut[0].toUpperCase() + cut.slice(1).toLowerCase();
+}
+
+/** "Hashem 15" — or just the name for a channel that has no number yet. */
+export function channelTitle(name: string, number: number | null): string {
+  return number == null ? name : `${name} ${number}`;
+}
+
+/** A number someone typed: a whole number from 1 to 999. */
+export function isChannelNumber(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_CHANNEL_NUMBER
+  );
+}
+
+/**
+ * Free numbers to offer: the ones right after the user's own highest, so a new channel follows
+ * on from theirs (14 → 15, 16, …); from 1 when they have none. Wraps around past 999.
+ */
+export function suggestNumbers(
+  taken: Set<number>,
+  own: number[],
+  count = SUGGESTED_NUMBERS,
+): number[] {
+  const start = own.length ? Math.max(...own) + 1 : 1;
+  const free: number[] = [];
+  for (let i = 0; i < MAX_CHANNEL_NUMBER && free.length < count; i++) {
+    const n = ((start - 1 + i) % MAX_CHANNEL_NUMBER) + 1;
+    if (!taken.has(n)) free.push(n);
+  }
+  return free;
 }

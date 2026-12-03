@@ -15,9 +15,12 @@ import {
 } from 'src/auth/age';
 
 import { Auth0UserDto } from 'src/dto/auth0-user.dto';
+import { LiveSettingsDto } from 'src/dto/live-settings.dto';
+import { LiveAudience } from 'src/enums/live-audience.enum';
 import { ModerationRepository } from 'src/repositories/moderation.repository';
 import { UserRepository } from 'src/repositories/user.repository';
 import { Auth0Service } from './third-party/auth0.service';
+import { parseLiveAudience } from './live-audience';
 import { S3Service } from './third-party/s3.service';
 
 /** Image types accepted as profile pictures (what phone photo pickers produce). */
@@ -29,6 +32,8 @@ export const PROFILE_PICTURE_TYPES = [
   'image/heif',
 ];
 export const PROFILE_PICTURE_MAX_BYTES = 5 * 1024 * 1024;
+/** How many Agora ids one lookup takes. */
+export const MAX_AGORA_LOOKUP = 200;
 
 /** What anyone can see about a user: their name and photo (and the id calls use). */
 export type PublicProfile = Pick<
@@ -130,6 +135,39 @@ export class UserService {
   }
 
   /** Matching users, minus anyone the viewer has blocked. */
+  /**
+   * Who these Agora ids are (the ids an app sees online in the call lobby), leaving out the
+   * viewer, deleted accounts and anyone they've blocked. `ids` is "1,2,3", at most MAX_LOOKUP.
+   */
+  async getByAgoraIds(
+    ids: unknown,
+    viewerId: string,
+  ): Promise<PublicProfile[]> {
+    const parsed =
+      typeof ids === 'string' && ids.trim()
+        ? ids.split(',').map((id) => Number(id.trim()))
+        : [];
+    if (
+      parsed.length > MAX_AGORA_LOOKUP ||
+      parsed.some((id) => !Number.isInteger(id) || id < 1)
+    ) {
+      throw new BadRequestException(
+        `ids must be up to ${MAX_AGORA_LOOKUP} Agora user ids, separated by commas`,
+      );
+    }
+    const [users, hidden] = await Promise.all([
+      this.userRepo.findByAgoraIds([...new Set(parsed)]),
+      this.moderationRepository.hiddenFor(viewerId),
+    ]);
+    return users
+      .filter(
+        (u) =>
+          u.auth0UserId !== viewerId &&
+          !hidden.blockedUserIds.has(u.auth0UserId),
+      )
+      .map(toPublicProfile);
+  }
+
   async searchUsers(
     query: string,
     viewerId?: string | null,
@@ -192,6 +230,24 @@ export class UserService {
         message: `You need to be ${MIN_GO_LIVE_AGE} or older to go live`,
       });
     }
+  }
+
+  /** Who can watch their lives (free until they choose). */
+  async getLiveSettings(auth0UserId: string): Promise<LiveSettingsDto> {
+    const user = await this.getUser(auth0UserId);
+    return { audience: user.liveAudience ?? LiveAudience.FREE };
+  }
+
+  async setLiveSettings(
+    auth0UserId: string,
+    input: unknown,
+  ): Promise<LiveSettingsDto> {
+    const audience = parseLiveAudience(
+      (input as { audience?: unknown } | null)?.audience,
+    );
+    await this.getUser(auth0UserId);
+    await this.userRepo.setLiveAudience(auth0UserId, audience);
+    return { audience };
   }
 
   async acceptTerms(auth0UserId: string): Promise<Auth0UserDto> {

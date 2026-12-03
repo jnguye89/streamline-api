@@ -1,9 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Like, Repository } from 'typeorm';
+import { In, IsNull, Like, Repository } from 'typeorm';
 
 import { Auth0UserDto } from 'src/dto/auth0-user.dto';
 import { User } from 'src/entity/user.entity';
+import { LiveAudience } from 'src/enums/live-audience.enum';
 
 @Injectable()
 export class UserRepository {
@@ -54,6 +55,13 @@ export class UserRepository {
     return this.userRepo.save(entity);
   }
 
+  async setLiveAudience(
+    auth0UserId: string,
+    liveAudience: LiveAudience,
+  ): Promise<void> {
+    await this.userRepo.update({ auth0UserId }, { liveAudience });
+  }
+
   async setBirthDate(auth0UserId: string, birthDate: string): Promise<void> {
     await this.userRepo.update({ auth0UserId }, { birthDate });
   }
@@ -84,6 +92,15 @@ export class UserRepository {
     });
 
     return user ? ({ ...user } as Auth0UserDto) : null;
+  }
+
+  /** The (not deleted) users with these Agora ids. */
+  async findByAgoraIds(agoraIds: number[]): Promise<Auth0UserDto[]> {
+    if (!agoraIds.length) return [];
+    const users = await this.userRepo.find({
+      where: { agoraUserId: In(agoraIds), deletedAt: IsNull() },
+    });
+    return users.map((u) => ({ ...u }));
   }
 
   async searchByUsername(
