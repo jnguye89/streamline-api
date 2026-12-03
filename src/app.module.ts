@@ -96,6 +96,10 @@ import { Channel } from './entity/channel.entity';
 import { ChannelRepository } from './repositories/channel.repository';
 import { ChannelService } from './services/channel.service';
 import { ChannelController } from './controllers/channel.controller';
+import { PlannedLive } from './entity/planned-live.entity';
+import { PlannedLiveRepository } from './repositories/planned-live.repository';
+import { PlannedLiveService } from './services/planned-live.service';
+import { PlannedLiveController } from './controllers/planned-live.controller';
 
 @Module({
   imports: [
@@ -167,6 +171,7 @@ import { ChannelController } from './controllers/channel.controller';
       Report,
       UserBlock,
       Channel,
+      PlannedLive,
     ]),
   ],
   controllers: [
@@ -186,6 +191,7 @@ import { ChannelController } from './controllers/channel.controller';
     ChessController,
     ModerationController,
     ChannelController,
+    PlannedLiveController,
   ],
   providers: [
     RedisClientService,
@@ -201,6 +207,8 @@ import { ChannelController } from './controllers/channel.controller';
     VideoService,
     ChannelRepository,
     ChannelService,
+    PlannedLiveRepository,
+    PlannedLiveService,
     StreamService,
     ListenService,
     JwtStrategy,

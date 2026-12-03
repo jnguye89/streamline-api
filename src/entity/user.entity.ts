@@ -2,6 +2,7 @@ import { Column, Entity, OneToMany, OneToOne, PrimaryColumn } from "typeorm";
 import { Thread } from "./thread.entity";
 import { Stream } from "./stream.entity";
 import { AgoraStream } from "./agora-stream.entity";
+import { LiveAudience } from "src/enums/live-audience.enum";
 
 @Entity()
 export class User {
@@ -38,6 +39,15 @@ export class User {
     /** When they agreed to the terms of use, which the apps ask for before someone first posts. */
     @Column({ name: "terms_accepted_at", type: "timestamp", nullable: true })
     termsAcceptedAt!: Date | null;
+
+    /** Who can watch their lives, from their profile's Live tab. Each live takes it as it starts. */
+    @Column({
+        name: "live_audience",
+        type: "enum",
+        enum: LiveAudience,
+        default: LiveAudience.FREE,
+    })
+    liveAudience!: LiveAudience;
 
     @OneToMany(() => Thread, (t) => t.user)
     threads!: Thread[];

@@ -313,4 +313,134 @@ describe('UserService', () => {
       });
     });
   });
+  describe('live settings', () => {
+    const setup = async (liveAudience?: string) => {
+      const userRepo = {
+        getUser: jest.fn().mockResolvedValue({
+          auth0UserId,
+          username: 'streamer',
+          picture: 'https://example.com/p.png',
+          lastSyncedAt: new Date(),
+          liveAudience,
+        }),
+        setLiveAudience: jest.fn().mockResolvedValue(undefined),
+      };
+      const module = await Test.createTestingModule({
+        providers: [
+          UserService,
+          { provide: UserRepository, useValue: userRepo },
+          { provide: Auth0Service, useValue: {} },
+          { provide: S3Service, useValue: {} },
+          { provide: ModerationRepository, useValue: {} },
+        ],
+      }).compile();
+      return { service: module.get(UserService), userRepo };
+    };
+
+    it('is free until they choose', async () => {
+      const { service } = await setup();
+      await expect(service.getLiveSettings(auth0UserId)).resolves.toEqual({
+        audience: 'free',
+      });
+    });
+
+    it('returns their choice', async () => {
+      const { service } = await setup('ticket');
+      await expect(service.getLiveSettings(auth0UserId)).resolves.toEqual({
+        audience: 'ticket',
+      });
+    });
+
+    it('saves a new choice', async () => {
+      const { service, userRepo } = await setup();
+      await expect(
+        service.setLiveSettings(auth0UserId, { audience: 'subscribers' }),
+      ).resolves.toEqual({ audience: 'subscribers' });
+      expect(userRepo.setLiveAudience).toHaveBeenCalledWith(
+        auth0UserId,
+        'subscribers',
+      );
+    });
+
+    it.each([{ audience: 'rent_buy' }, { audience: 'private' }, {}, null])(
+      'refuses %j',
+      async (body) => {
+        const { service, userRepo } = await setup();
+        await expect(
+          service.setLiveSettings(auth0UserId, body),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(userRepo.setLiveAudience).not.toHaveBeenCalled();
+      },
+    );
+  });
+  describe('getByAgoraIds', () => {
+    const setup = async () => {
+      const userRepo = {
+        findByAgoraIds: jest.fn().mockResolvedValue([
+          { auth0UserId, username: 'me', agoraUserId: 1, picture: null },
+          {
+            auth0UserId: 'auth0|maya',
+            username: 'maya.k',
+            agoraUserId: 2,
+            picture: 'p',
+            birthDate: '1990-01-01',
+          },
+          {
+            auth0UserId: 'auth0|blocked',
+            username: 'nope',
+            agoraUserId: 3,
+            picture: null,
+          },
+        ]),
+      };
+      const module = await Test.createTestingModule({
+        providers: [
+          UserService,
+          { provide: UserRepository, useValue: userRepo },
+          { provide: Auth0Service, useValue: {} },
+          { provide: S3Service, useValue: {} },
+          {
+            provide: ModerationRepository,
+            useValue: {
+              hiddenFor: () =>
+                Promise.resolve({ blockedUserIds: new Set(['auth0|blocked']) }),
+            },
+          },
+        ],
+      }).compile();
+      return { service: module.get(UserService), userRepo };
+    };
+
+    it('returns public profiles, without you or people you blocked', async () => {
+      const { service, userRepo } = await setup();
+      await expect(
+        service.getByAgoraIds('1, 2,3,2', auth0UserId),
+      ).resolves.toEqual([
+        {
+          auth0UserId: 'auth0|maya',
+          username: 'maya.k',
+          picture: 'p',
+          agoraUserId: 2,
+        },
+      ]);
+      expect(userRepo.findByAgoraIds).toHaveBeenCalledWith([1, 2, 3]);
+    });
+
+    it('returns nothing for no ids', async () => {
+      const { service } = await setup();
+      await service.getByAgoraIds('', auth0UserId);
+    });
+
+    it.each([
+      '1,x',
+      '0',
+      '-4',
+      Array.from({ length: 201 }, (_, i) => i + 1).join(','),
+    ])('refuses %s', async (ids) => {
+      const { service } = await setup();
+      await expect(
+        service.getByAgoraIds(ids, auth0UserId),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
 });

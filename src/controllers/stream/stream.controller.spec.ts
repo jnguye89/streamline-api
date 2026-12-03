@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { UserDto } from 'src/dto/user.dto';
+import { LiveAudience } from 'src/enums/live-audience.enum';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import StreamController from './stream.controller';
 
@@ -8,6 +9,8 @@ describe('StreamController: who can watch', () => {
   let stream: Record<string, unknown>;
   let save: jest.Mock;
   let controller: StreamController;
+  let saved: LiveAudience;
+  let start: jest.Mock;
 
   beforeEach(() => {
     stream = {
@@ -17,6 +20,8 @@ describe('StreamController: who can watch', () => {
       rentPriceCents: null,
       buyPriceCents: null,
     };
+    saved = LiveAudience.FREE;
+    start = jest.fn(() => Promise.resolve([]));
     save = jest.fn(() => Promise.resolve(stream));
     controller = new StreamController(
       {} as never,
@@ -26,20 +31,24 @@ describe('StreamController: who can watch', () => {
         getResourceId: jest.fn(),
         startRecording: jest.fn(),
       } as never,
-      { assertCanGoLive: jest.fn() } as never,
       {
-        parsePlatforms: () => [],
-        start: () => Promise.resolve([]),
+        assertCanGoLive: jest.fn(),
+        getLiveSettings: () => Promise.resolve({ audience: saved }),
+      } as never,
+      {
+        parsePlatforms: () => ['twitch'],
+        start,
         stopAll: jest.fn(),
       } as never,
       {} as never,
     );
   });
 
-  const publish = (whoCanWatch?: unknown, user = me) =>
+  const publish = (whoCanWatch?: unknown, user = me, audience?: unknown) =>
     controller.publishStream(user, {
       channelName: 'c',
       whoCanWatch: whoCanWatch as never,
+      audience,
     });
 
   it.each([
@@ -59,6 +68,66 @@ describe('StreamController: who can watch', () => {
     };
     await publish(chosen);
     expect(stream).toMatchObject(chosen);
+  });
+
+  it.each([
+    [LiveAudience.FREE, VideoVisibility.FREE],
+    [LiveAudience.FREE_ADS, VideoVisibility.FREE_ADS],
+    [LiveAudience.SUBSCRIBERS, VideoVisibility.SUBSCRIBERS],
+    [LiveAudience.TICKET, VideoVisibility.PRIVATE],
+  ])(
+    'goes out to the saved %s audience when no choice is sent',
+    async (audience, visibility) => {
+      saved = audience;
+      await publish();
+      expect(stream).toMatchObject({ status: 'live', audience, visibility });
+    },
+  );
+
+  it('records the audience of a choice sent with the live', async () => {
+    saved = LiveAudience.TICKET;
+    await publish({ visibility: VideoVisibility.FREE_ADS });
+    expect(stream).toMatchObject({
+      audience: LiveAudience.FREE_ADS,
+      visibility: VideoVisibility.FREE_ADS,
+    });
+  });
+
+  it('has no audience for a rent or buy live', async () => {
+    await publish({
+      visibility: VideoVisibility.RENT_BUY,
+      rentPriceCents: 199,
+    });
+    expect(stream.audience).toBeNull();
+  });
+
+  it.each([
+    [LiveAudience.SUBSCRIBERS, VideoVisibility.SUBSCRIBERS],
+    [LiveAudience.TICKET, VideoVisibility.PRIVATE],
+    [LiveAudience.PRIVATE, VideoVisibility.PRIVATE],
+  ])(
+    'goes out to the %s audience chosen for this live',
+    async (audience, visibility) => {
+      await publish(undefined, me, audience);
+      expect(stream).toMatchObject({ status: 'live', audience, visibility });
+    },
+  );
+
+  it('restreams a live that is not private', async () => {
+    await publish(undefined, me, LiveAudience.FREE);
+    expect((start.mock.calls[0] as unknown[])[3]).toEqual(['twitch']);
+  });
+
+  it('does not restream a private live', async () => {
+    await publish(undefined, me, LiveAudience.PRIVATE);
+    expect((start.mock.calls[0] as unknown[])[3]).toEqual([]);
+  });
+
+  it('does not go live with an unknown audience', async () => {
+    await expect(publish(undefined, me, 'rent_buy')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('keeps the choice when a later publish leaves it out', async () => {
@@ -86,5 +155,37 @@ describe('StreamController: who can watch', () => {
       } as UserDto),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(stream.visibility).toBe(VideoVisibility.FREE);
+  });
+
+  it('keeps private lives off the live list', async () => {
+    const live = (audience: LiveAudience | null, channelName: string) => ({
+      channelName,
+      audience,
+      user: { auth0UserId: 'auth0|someone' },
+    });
+    const listing = new StreamController(
+      {} as never,
+      {} as never,
+      {
+        findAll: () =>
+          Promise.resolve([
+            live(LiveAudience.FREE, 'a'),
+            live(LiveAudience.PRIVATE, 'b'),
+            live(null, 'c'),
+          ]),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        hiddenFor: () =>
+          Promise.resolve({
+            blockedUserIds: new Set(),
+            reportedChannelNames: new Set(),
+          }),
+      } as never,
+    );
+    const shown = await listing.getAgoraStreams(null);
+    expect(shown.map((s) => s.channelName)).toEqual(['a', 'c']);
   });
 });

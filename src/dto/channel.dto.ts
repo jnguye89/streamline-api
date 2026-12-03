@@ -7,6 +7,8 @@ export class UpdateChannelDto {
   adBreaks?: boolean;
   autoAddFree?: boolean;
   subscribersOnly?: boolean;
+  /** A new number, 1 to 999; the name stays. Refused (409) when someone has it. */
+  number?: number;
   /** The whole list, in play order. */
   videoIds?: number[];
   /**
@@ -16,8 +18,35 @@ export class UpdateChannelDto {
   durations?: Record<string, number>;
 }
 
-/** Your own channel, for setting it up. */
+/** POST /channel/mine. Left out: the first free number. */
+export class CreateChannelDto {
+  number?: number;
+}
+
+/** Your channels, and what they're called. */
+export interface MyChannelsDto {
+  /** The name before the number, e.g. "Hashem". */
+  name: string;
+  /** In number order. */
+  channels: MyChannelDto[];
+  /** How many a user can have. */
+  max: number;
+}
+
+/** Numbers a new channel could have now. */
+export interface FreeChannelNumbersDto {
+  name: string;
+  free: number[];
+}
+
+/** One of your channels, for setting it up. */
 export interface MyChannelDto {
+  /** Null only for GET /channel/me before you've saved anything. */
+  id: number | null;
+  name: string;
+  number: number | null;
+  /** "Hashem 15". */
+  title: string;
   enabled: boolean;
   /** What you chose. */
   loop: boolean;
@@ -40,6 +69,10 @@ export interface MyChannelDto {
 export interface ChannelDto {
   id: number;
   user: string;
+  name: string;
+  number: number | null;
+  /** "Hashem 15". */
+  title: string;
   /** Start over after the last video instead of moving on. */
   loop: boolean;
   subscribersOnly: boolean;

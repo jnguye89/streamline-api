@@ -1,8 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import {
+  channelBaseName,
   channelBlocker,
   checkUpdateShape,
+  isChannelNumber,
+  suggestNumbers,
   DEFAULT_LOOP_MIN_SECONDS,
   loopMinSeconds,
   playableVideos,
@@ -94,5 +97,28 @@ describe('channel rules', () => {
         '4': 1e9,
       } as never),
     ]).toEqual([[1, 90]]);
+  });
+});
+
+describe('channel names and numbers', () => {
+  it('names channels after the first word of the username', () => {
+    expect(channelBaseName('hashem27')).toBe('Hashem');
+    expect(channelBaseName('MARIA_lopez')).toBe('Maria');
+    expect(channelBaseName('42')).toBe('Channel');
+    expect(channelBaseName(undefined)).toBe('Channel');
+  });
+
+  it('suggests the free numbers after your highest, wrapping past 999', () => {
+    expect(suggestNumbers(new Set([11, 14, 16]), [11, 14])).toEqual([
+      15, 17, 18, 19,
+    ]);
+    expect(suggestNumbers(new Set(), [])).toEqual([1, 2, 3, 4]);
+    expect(suggestNumbers(new Set([1]), [998], 3)).toEqual([999, 2, 3]);
+  });
+
+  it('accepts 1 to 999 only', () => {
+    expect(isChannelNumber(1)).toBe(true);
+    expect(isChannelNumber(999)).toBe(true);
+    expect([0, 1000, 1.5, '3', null].some(isChannelNumber)).toBe(false);
   });
 });

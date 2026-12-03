@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { LiveAudience } from 'src/enums/live-audience.enum';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import { User } from './user.entity';
 
@@ -45,6 +46,13 @@ export class AgoraStream {
     default: VideoVisibility.FREE,
   })
   visibility!: VideoVisibility;
+
+  /**
+   * Who could watch it as it went out, set when it goes live. Null for a live chosen as rent or
+   * buy (the kiosk's choice), which only its recording has.
+   */
+  @Column({ type: 'enum', enum: LiveAudience, nullable: true })
+  audience?: LiveAudience | null;
 
   @Column({ type: 'int', nullable: true })
   rentPriceCents?: number | null;

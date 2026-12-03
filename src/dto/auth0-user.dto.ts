@@ -1,3 +1,5 @@
+import { LiveAudience } from 'src/enums/live-audience.enum';
+
 export class Auth0UserDto {
     auth0UserId: string;
     username: string;
@@ -7,4 +9,5 @@ export class Auth0UserDto {
     deletedAt?: Date | null;
     termsAcceptedAt?: Date | null;
     birthDate?: string | null;
+    liveAudience?: LiveAudience;
 }

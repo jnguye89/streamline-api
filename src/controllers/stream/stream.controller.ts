@@ -30,6 +30,12 @@ import { AgoraRecordingService } from 'src/services/third-party/agora/agora-reco
 import { MAX_LAYOUT_PEOPLE } from 'src/services/third-party/agora/agora-media-push.service';
 import { AgoraTokenService } from 'src/services/third-party/agora/agora-token.service';
 import { UserService } from 'src/services/user.service';
+import { LiveAudience } from 'src/enums/live-audience.enum';
+import {
+  audienceOf,
+  parseLiveAudience,
+  recordingVisibility,
+} from 'src/services/live-audience';
 import { resolveVisibility } from 'src/services/video-visibility';
 
 @Controller('stream')
@@ -66,6 +72,8 @@ export default class StreamController {
     ]);
     return streams.filter(
       (s) =>
+        // A private live is only its owner's, so it isn't listed for anyone.
+        s.audience !== LiveAudience.PRIVATE &&
         !hidden.blockedUserIds.has(s.user.auth0UserId) &&
         !hidden.reportedChannelNames.has(s.channelName),
     );
@@ -116,8 +124,16 @@ export default class StreamController {
       multistream?: StreamPlatform[];
       /** Podcast guests already on the call, tiled beside the host. */
       guestUids?: number[];
-      /** Who can watch; its recording gets the same. Left out: stays as it was (free at first). */
+      /**
+       * Who can watch; its recording gets the same. Left out: the owner's choice from their
+       * profile's Live tab the first time, then stays as it was.
+       */
       whoCanWatch?: UpdateVideoVisibilityDto;
+      /**
+       * Who can watch this live, from the phone's camera screen (Private included). Used when
+       * whoCanWatch isn't sent; its recording gets the matching type.
+       */
+      audience?: unknown;
     },
   ): Promise<{ ok: true; multistream: MultistreamStatusDto[] }> {
     const channelName = this.requireChannelName(dto?.channelName);
@@ -138,7 +154,27 @@ export default class StreamController {
       if (whoCanWatch.visibility === VideoVisibility.PRIVATE) {
         throw new BadRequestException('Private lives are not available yet');
       }
-      Object.assign(stream, whoCanWatch);
+      Object.assign(stream, whoCanWatch, {
+        audience: audienceOf(whoCanWatch.visibility),
+      });
+    } else if (dto.audience !== undefined) {
+      const audience = parseLiveAudience(dto.audience, { forOneLive: true });
+      Object.assign(stream, {
+        audience,
+        visibility: recordingVisibility(audience),
+        rentPriceCents: null,
+        buyPriceCents: null,
+      });
+    } else if (stream.status === 'created') {
+      // Going live for the first time without a choice (the phone): who can watch is what
+      // they picked on their profile's Live tab.
+      const { audience } = await this.userService.getLiveSettings(user.userId);
+      Object.assign(stream, {
+        audience,
+        visibility: recordingVisibility(audience),
+        rentPriceCents: null,
+        buyPriceCents: null,
+      });
     }
     stream.status = 'live';
     await this.agoraStreamRepository.save(stream);
@@ -152,7 +188,8 @@ export default class StreamController {
       channelName,
       user.userId,
       stream.user.agoraUserId,
-      platforms,
+      // A private live goes nowhere else.
+      stream.audience === LiveAudience.PRIVATE ? [] : platforms,
       guestUids.filter((uid) => uid !== stream.user.agoraUserId),
     );
     return { ok: true, multistream };

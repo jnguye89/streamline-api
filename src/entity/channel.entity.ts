@@ -8,18 +8,31 @@ import {
 } from 'typeorm';
 
 /**
- * A user's channel: some of their videos, played back to back on the watch page. One per user;
- * the row is made the first time they save it.
+ * One of a user's channels: some of their videos, played back to back on the watch page. A user
+ * can have several. Each is found by its name and number together ("Hashem 15"), which no two
+ * channels share.
  */
 @Entity()
+@Index(['name', 'number'], { unique: true })
 export class Channel {
   @PrimaryGeneratedColumn()
   id!: number;
 
   /** Auth0 id of the owner. */
-  @Index({ unique: true })
+  @Index()
   @Column({ length: 255 })
   userId!: string;
+
+  /** The owner's name as it was when the channel was made, e.g. "Hashem". */
+  @Column({ length: 40, default: '' })
+  name!: string;
+
+  /**
+   * 1 to 999; with the name, what people know the channel by ("Hashem 15"). Null only on a
+   * channel made before channels had numbers, until its owner next opens their channels.
+   */
+  @Column({ type: 'int', nullable: true })
+  number!: number | null;
 
   /** On the watch page. Off keeps the list, just doesn't show it. */
   @Column({ default: false })

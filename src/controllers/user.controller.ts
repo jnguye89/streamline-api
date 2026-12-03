@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Post, Query, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { MIN_ACCOUNT_AGE } from "src/auth/age";
 import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
@@ -31,6 +31,12 @@ export class UserController {
     async getAuth0User(@OptionalUser() viewer: UserModel | null, @Param('authId') id: string) {
         const user = await this.userService.getAuth0User(id);
         return viewer?.userId === id ? user : toPublicProfile(user);
+    }
+
+    /** GET /user/agora?ids=1,2,3 — who's behind these Agora ids (the call lobby's online list). */
+    @Get('agora')
+    async getAgoraUsers(@User() user: UserModel, @Query('ids') ids: string) {
+        return this.userService.getByAgoraIds(ids, user.userId);
     }
 
     @Get('agora/:agoraId')
@@ -74,6 +80,21 @@ export class UserController {
             });
         }
         return this.userService.getMe(user.userId);
+    }
+
+    /** Who can watch the signed-in user's lives: { audience }. */
+    @Get('me/live')
+    async getLiveSettings(@User() user: UserModel) {
+        return this.userService.getLiveSettings(user.userId);
+    }
+
+    /**
+     * Body: { audience: "free" | "free_ads" | "subscribers" | "ticket" }. Their next live goes
+     * out with it; a ticketed live's recording is saved as Private.
+     */
+    @Put('me/live')
+    async setLiveSettings(@User() user: UserModel, @Body() body: unknown) {
+        return this.userService.setLiveSettings(user.userId, body);
     }
 
     /** Records that the signed-in user agreed to the terms of use. */

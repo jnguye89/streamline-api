@@ -17,6 +17,8 @@ import { Video } from 'src/entity/video.entity';
 import { VideoLike } from 'src/entity/video-like.entity';
 import { VideoProgress } from 'src/entity/video-progress.entity';
 import { YoutubeChannel } from 'src/entity/youtube-channel.entity';
+import { Channel } from 'src/entity/channel.entity';
+import { PlannedLive } from 'src/entity/planned-live.entity';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { MultistreamService } from './multistream.service';
@@ -140,6 +142,8 @@ export class AccountDeletionService {
     await manager.delete(UserBlock, { blockerId: userId });
     await manager.delete(UserBlock, { blockedId: userId });
     await manager.delete(Thread, { auth0UserId: userId });
+    await manager.delete(Channel, { userId });
+    await manager.delete(PlannedLive, { userId });
     await manager.delete(Multistream, { userId });
     await manager.delete(StreamKey, { userId });
     await manager.delete(User_Integration, { user: userId });

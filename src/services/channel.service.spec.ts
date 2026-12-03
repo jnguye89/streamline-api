@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { VideoDto } from 'src/dto/video.dto';
 import { Channel } from 'src/entity/channel.entity';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
@@ -17,6 +21,9 @@ describe('ChannelService', () => {
   };
   let minSeconds: string | undefined;
   let service: ChannelService;
+  /** Every channel row, anyone's. */
+  let all: Channel[];
+  let removed: Channel | null;
 
   const make = (
     id: number,
@@ -41,6 +48,8 @@ describe('ChannelService', () => {
     channel = {
       id: 9,
       userId: owner,
+      name: 'Hashem',
+      number: 14,
       enabled: true,
       loop: false,
       adBreaks: false,
@@ -53,14 +62,47 @@ describe('ChannelService', () => {
     minSeconds = undefined;
     const findByIds = (ids: number[]) =>
       Promise.resolve(ids.flatMap((id) => videos.filter((v) => v.id === id)));
+    all = [channel];
+    removed = null;
+    let nextId = 100;
+    const mine = () => all.filter((c) => c.userId === owner);
     service = new ChannelService(
       {
         findOrNew: () => Promise.resolve(channel),
         findByUser: () => Promise.resolve(channel),
+        findAllByUser: (userId: string) =>
+          Promise.resolve(all.filter((c) => c.userId === userId)),
+        findMine: (userId: string, id: number) =>
+          Promise.resolve(mine().find((c) => c.id === id) ?? null),
+        newChannel: (userId: string, name: string, number: number | null) =>
+          ({
+            userId,
+            name,
+            number,
+            enabled: false,
+            loop: false,
+            adBreaks: false,
+            autoAddFree: false,
+            subscribersOnly: false,
+            videoIds: [],
+          }) as unknown as Channel,
+        takenNumbers: (name: string) =>
+          Promise.resolve(
+            new Set(all.filter((c) => c.name === name).map((c) => c.number)),
+          ),
         findEnabled: () => Promise.resolve(channel.enabled ? [channel] : []),
         save: (c: Channel) => {
+          if (!c.id) {
+            c.id = nextId++;
+            all.push(c);
+          }
           saved = { ...c } as Channel;
           return Promise.resolve(c);
+        },
+        remove: (c: Channel) => {
+          removed = c;
+          all = all.filter((x) => x !== c);
+          return Promise.resolve();
         },
       } as never,
       {
@@ -73,6 +115,9 @@ describe('ChannelService', () => {
           Promise.resolve({ ...v, videoPath: `signed:${v.videoPath}` }),
       } as never,
       { get: () => minSeconds } as never,
+      {
+        getAuth0User: () => Promise.resolve({ username: 'hashem27' }),
+      } as never,
     );
   });
 
@@ -167,6 +212,151 @@ describe('ChannelService', () => {
       expect(feed.videos.map((v) => v.id)).toEqual([1]);
       hidden.blockedUserIds.add(owner);
       await expect(service.getFeed('auth0|viewer')).resolves.toEqual([]);
+    });
+  });
+
+  describe('many channels', () => {
+    it('lists yours by number, named after you', async () => {
+      all.push({ ...channel, id: 3, number: 11 } as Channel);
+      const list = await service.listMine(owner);
+      expect(list.name).toBe('Hashem');
+      expect(list.channels.map((c) => c.title)).toEqual([
+        'Hashem 11',
+        'Hashem 14',
+      ]);
+    });
+
+    it('numbers a channel made before numbers', async () => {
+      channel.name = '';
+      channel.number = null;
+      const list = await service.listMine(owner);
+      expect(list.channels[0]).toMatchObject({
+        name: 'Hashem',
+        number: 1,
+        title: 'Hashem 1',
+      });
+    });
+
+    it('offers the numbers after your highest, skipping taken ones', async () => {
+      all.push({
+        id: 50,
+        userId: 'auth0|other',
+        name: 'Hashem',
+        number: 16,
+      } as Channel);
+      await expect(service.freeNumbers(owner)).resolves.toEqual({
+        name: 'Hashem',
+        free: [15, 17, 18, 19],
+      });
+    });
+
+    it('makes a new channel, off and empty, with the number asked for', async () => {
+      const made = await service.create(owner, { number: 15 });
+      expect(made).toMatchObject({
+        title: 'Hashem 15',
+        enabled: false,
+        videoIds: [],
+      });
+      expect(made.id).toEqual(expect.any(Number));
+    });
+
+    it('takes the next free number when none is asked for', async () => {
+      await expect(service.create(owner, {})).resolves.toMatchObject({
+        number: 15,
+      });
+    });
+
+    it('refuses a taken number and says which is free', async () => {
+      all.push({
+        id: 50,
+        userId: 'auth0|other',
+        name: 'Hashem',
+        number: 15,
+      } as Channel);
+      await expect(service.create(owner, { number: 15 })).rejects.toThrow(
+        new ConflictException('Hashem 15 is taken. Hashem 16 is free.'),
+      );
+      await expect(
+        service.create(owner, { number: 14 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it.each([0, 1000, 2.5, '7'])('refuses %p as a number', async (number) => {
+      await expect(
+        service.create(owner, { number: number as number }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('changes only the channel asked for', async () => {
+      const made = await service.create(owner, { number: 15 });
+      await service.updateOne(owner, made.id as number, {
+        enabled: true,
+        videoIds: [2],
+      });
+      expect(all.find((c) => c.id === made.id)).toMatchObject({
+        enabled: true,
+        videoIds: [2],
+      });
+      expect(channel.videoIds).toEqual([]);
+    });
+
+    it('won’t touch someone else’s channel', async () => {
+      all.push({
+        id: 50,
+        userId: 'auth0|other',
+        name: 'Sam',
+        number: 1,
+        videoIds: [],
+      } as unknown as Channel);
+      await expect(
+        service.updateOne(owner, 50, { enabled: true }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(owner, 50)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(removed).toBeNull();
+    });
+
+    it('deletes one of yours', async () => {
+      await service.remove(owner, 9);
+      expect(removed).toBe(channel);
+    });
+
+    it('gives a channel a new number, keeping its name and videos', async () => {
+      channel.videoIds = [1];
+      await expect(
+        service.updateOne(owner, 9, { number: 340 }),
+      ).resolves.toMatchObject({
+        title: 'Hashem 340',
+        videoIds: [1],
+      });
+    });
+
+    it('won’t give a channel a number someone has', async () => {
+      all.push({
+        id: 50,
+        userId: 'auth0|other',
+        name: 'Hashem',
+        number: 340,
+      } as Channel);
+      await expect(
+        service.updateOne(owner, 9, { number: 340 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(channel.number).toBe(14);
+    });
+
+    it('keeping the same number is no change', async () => {
+      await expect(
+        service.updateOne(owner, 9, { number: 14 }),
+      ).resolves.toMatchObject({
+        title: 'Hashem 14',
+      });
+    });
+
+    it.each([0, 1000, 3.5])('refuses %p as a new number', async (number) => {
+      await expect(
+        service.updateOne(owner, 9, { number }),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });
