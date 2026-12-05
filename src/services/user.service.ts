@@ -16,11 +16,16 @@ import {
 
 import { Auth0UserDto } from 'src/dto/auth0-user.dto';
 import { LiveSettingsDto } from 'src/dto/live-settings.dto';
+import { SubscriptionSettingsDto } from 'src/dto/subscription-settings.dto';
 import { LiveAudience } from 'src/enums/live-audience.enum';
 import { ModerationRepository } from 'src/repositories/moderation.repository';
 import { UserRepository } from 'src/repositories/user.repository';
 import { Auth0Service } from './third-party/auth0.service';
 import { parseLiveAudience } from './live-audience';
+import {
+  DEFAULT_SUBSCRIPTION_PRICE_CENTS,
+  parseSubscriptionPrice,
+} from './subscription-price';
 import { S3Service } from './third-party/s3.service';
 
 /** Image types accepted as profile pictures (what phone photo pickers produce). */
@@ -248,6 +253,27 @@ export class UserService {
     await this.getUser(auth0UserId);
     await this.userRepo.setLiveAudience(auth0UserId, audience);
     return { audience };
+  }
+
+  async getSubscriptionSettings(
+    auth0UserId: string,
+  ): Promise<SubscriptionSettingsDto> {
+    const user = await this.getUser(auth0UserId);
+    return {
+      priceCents: user.subscriptionPriceCents ?? DEFAULT_SUBSCRIPTION_PRICE_CENTS,
+    };
+  }
+
+  async setSubscriptionSettings(
+    auth0UserId: string,
+    input: unknown,
+  ): Promise<SubscriptionSettingsDto> {
+    const priceCents = parseSubscriptionPrice(
+      (input as { priceCents?: unknown } | null)?.priceCents,
+    );
+    await this.getUser(auth0UserId);
+    await this.userRepo.setSubscriptionPrice(auth0UserId, priceCents);
+    return { priceCents };
   }
 
   async acceptTerms(auth0UserId: string): Promise<Auth0UserDto> {

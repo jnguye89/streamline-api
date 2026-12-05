@@ -62,6 +62,13 @@ export class UserRepository {
     await this.userRepo.update({ auth0UserId }, { liveAudience });
   }
 
+  async setSubscriptionPrice(
+    auth0UserId: string,
+    subscriptionPriceCents: number,
+  ): Promise<void> {
+    await this.userRepo.update({ auth0UserId }, { subscriptionPriceCents });
+  }
+
   async setBirthDate(auth0UserId: string, birthDate: string): Promise<void> {
     await this.userRepo.update({ auth0UserId }, { birthDate });
   }

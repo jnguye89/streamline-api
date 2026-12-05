@@ -19,6 +19,7 @@ import { VideoProgress } from 'src/entity/video-progress.entity';
 import { YoutubeChannel } from 'src/entity/youtube-channel.entity';
 import { Channel } from 'src/entity/channel.entity';
 import { PlannedLive } from 'src/entity/planned-live.entity';
+import { Poster } from 'src/entity/poster.entity';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { MultistreamService } from './multistream.service';
@@ -144,6 +145,9 @@ export class AccountDeletionService {
     await manager.delete(Thread, { auth0UserId: userId });
     await manager.delete(Channel, { userId });
     await manager.delete(PlannedLive, { userId });
+    const posters = await manager.find(Poster, { where: { userId } });
+    posters.forEach((p) => p.items.forEach((item) => addKey(item.url)));
+    await manager.delete(Poster, { userId });
     await manager.delete(Multistream, { userId });
     await manager.delete(StreamKey, { userId });
     await manager.delete(User_Integration, { user: userId });

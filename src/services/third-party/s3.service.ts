@@ -55,12 +55,23 @@ export class S3Service {
    * cached image.
    */
   async uploadProfilePicture(file: Express.Multer.File): Promise<string> {
+    return this.uploadPublic(file, 'avatars');
+  }
+
+  /**
+   * Stores a file under `prefix/` with a fresh key and returns its permanent public URL: for
+   * things whose URL is saved and shown as is (profile pictures, poster pictures).
+   */
+  async uploadPublic(
+    file: Express.Multer.File,
+    prefix: string,
+  ): Promise<string> {
     const extension = mime.extension(file.mimetype);
     if (!extension) {
       throw new Error(`No file extension for ${file.mimetype}`);
     }
 
-    const key = `avatars/${uuidv4()}.${extension}`;
+    const key = `${prefix}/${uuidv4()}.${extension}`;
     await this.s3.send(
       new PutObjectCommand({
         Bucket: this.bucket,
