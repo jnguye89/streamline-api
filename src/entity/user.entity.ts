@@ -49,6 +49,13 @@ export class User {
     })
     liveAudience!: LiveAudience;
 
+    /**
+     * Their one monthly subscription price, in US cents (499 is $4.99): what subscribers pay for
+     * their Subscribers videos, Subscribers lives and Subscribers-only channel.
+     */
+    @Column({ name: "subscription_price_cents", type: "int", default: 499 })
+    subscriptionPriceCents!: number;
+
     @OneToMany(() => Thread, (t) => t.user)
     threads!: Thread[];
 

@@ -100,6 +100,10 @@ import { PlannedLive } from './entity/planned-live.entity';
 import { PlannedLiveRepository } from './repositories/planned-live.repository';
 import { PlannedLiveService } from './services/planned-live.service';
 import { PlannedLiveController } from './controllers/planned-live.controller';
+import { Poster } from './entity/poster.entity';
+import { PosterRepository } from './repositories/poster.repository';
+import { PosterService } from './services/poster.service';
+import { PosterController } from './controllers/poster.controller';
 
 @Module({
   imports: [
@@ -172,6 +176,7 @@ import { PlannedLiveController } from './controllers/planned-live.controller';
       UserBlock,
       Channel,
       PlannedLive,
+      Poster,
     ]),
   ],
   controllers: [
@@ -192,6 +197,7 @@ import { PlannedLiveController } from './controllers/planned-live.controller';
     ModerationController,
     ChannelController,
     PlannedLiveController,
+    PosterController,
   ],
   providers: [
     RedisClientService,
@@ -209,6 +215,8 @@ import { PlannedLiveController } from './controllers/planned-live.controller';
     ChannelService,
     PlannedLiveRepository,
     PlannedLiveService,
+    PosterRepository,
+    PosterService,
     StreamService,
     ListenService,
     JwtStrategy,

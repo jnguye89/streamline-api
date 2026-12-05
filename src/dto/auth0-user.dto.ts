@@ -10,4 +10,5 @@ export class Auth0UserDto {
     termsAcceptedAt?: Date | null;
     birthDate?: string | null;
     liveAudience?: LiveAudience;
+    subscriptionPriceCents?: number;
 }

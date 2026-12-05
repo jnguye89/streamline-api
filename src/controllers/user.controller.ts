@@ -97,6 +97,21 @@ export class UserController {
         return this.userService.setLiveSettings(user.userId, body);
     }
 
+    /** The signed-in user's monthly subscription price: { priceCents }. */
+    @Get('me/subscription')
+    async getSubscriptionSettings(@User() user: UserModel) {
+        return this.userService.getSubscriptionSettings(user.userId);
+    }
+
+    /**
+     * Body: { priceCents: 99..99999 }. One price for everything their subscribers get; changing
+     * it changes it everywhere.
+     */
+    @Put('me/subscription')
+    async setSubscriptionSettings(@User() user: UserModel, @Body() body: unknown) {
+        return this.userService.setSubscriptionSettings(user.userId, body);
+    }
+
     /** Records that the signed-in user agreed to the terms of use. */
     @Post('me/terms')
     async acceptTerms(@User() user: UserModel) {

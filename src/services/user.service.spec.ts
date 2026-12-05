@@ -313,6 +313,71 @@ describe('UserService', () => {
       });
     });
   });
+  describe('subscription settings', () => {
+    const setup = async (subscriptionPriceCents?: number) => {
+      const userRepo = {
+        getUser: jest.fn().mockResolvedValue({
+          auth0UserId,
+          username: 'streamer',
+          picture: 'https://example.com/p.png',
+          lastSyncedAt: new Date(),
+          subscriptionPriceCents,
+        }),
+        setSubscriptionPrice: jest.fn().mockResolvedValue(undefined),
+      };
+      const module = await Test.createTestingModule({
+        providers: [
+          UserService,
+          { provide: UserRepository, useValue: userRepo },
+          { provide: Auth0Service, useValue: {} },
+          { provide: S3Service, useValue: {} },
+          { provide: ModerationRepository, useValue: {} },
+        ],
+      }).compile();
+      return { service: module.get(UserService), userRepo };
+    };
+
+    it('is $4.99 until they choose', async () => {
+      const { service } = await setup();
+      await expect(
+        service.getSubscriptionSettings(auth0UserId),
+      ).resolves.toEqual({ priceCents: 499 });
+    });
+
+    it('returns their price', async () => {
+      const { service } = await setup(999);
+      await expect(
+        service.getSubscriptionSettings(auth0UserId),
+      ).resolves.toEqual({ priceCents: 999 });
+    });
+
+    it.each([99, 299, 1499, 2500, 99999])('saves %d', async (priceCents) => {
+      const { service, userRepo } = await setup();
+      await expect(
+        service.setSubscriptionSettings(auth0UserId, { priceCents }),
+      ).resolves.toEqual({ priceCents });
+      expect(userRepo.setSubscriptionPrice).toHaveBeenCalledWith(
+        auth0UserId,
+        priceCents,
+      );
+    });
+
+    it.each([
+      { priceCents: 0 },
+      { priceCents: 98 },
+      { priceCents: 100000 },
+      { priceCents: 4.99 },
+      { priceCents: '499' },
+      {},
+      null,
+    ])('refuses %j', async (body) => {
+      const { service, userRepo } = await setup();
+      await expect(
+        service.setSubscriptionSettings(auth0UserId, body),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(userRepo.setSubscriptionPrice).not.toHaveBeenCalled();
+    });
+  });
   describe('live settings', () => {
     const setup = async (liveAudience?: string) => {
       const userRepo = {
