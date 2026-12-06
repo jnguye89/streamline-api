@@ -6,7 +6,6 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectsCommand,
-  ObjectCannedACL,
 } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
 import mime from 'mime-types'; // not 'mime'
@@ -40,7 +39,6 @@ export class S3Service {
       Key: key,
       Body: file.buffer,
       ContentType: file.mimetype,
-      ACL: 'public-read' as ObjectCannedACL, // Optional: Set ACL to public-read if you want the file to be publicly accessible
     };
 
     await this.s3.send(new PutObjectCommand(uploadParams));
@@ -61,6 +59,10 @@ export class S3Service {
   /**
    * Stores a file under `prefix/` with a fresh key and returns its permanent public URL: for
    * things whose URL is saved and shown as is (profile pictures, poster pictures).
+   *
+   * Public through the bucket policy, which lets anyone read `avatars/*`, `posters/*` and
+   * `audio/*`. No per-file ACL: the server's role isn't allowed to set one, and buckets with
+   * ACLs turned off reject them.
    */
   async uploadPublic(
     file: Express.Multer.File,
@@ -78,7 +80,6 @@ export class S3Service {
         Key: key,
         Body: file.buffer,
         ContentType: file.mimetype,
-        ACL: 'public-read' as ObjectCannedACL,
       }),
     );
 
