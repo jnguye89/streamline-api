@@ -132,6 +132,17 @@ export class UserService {
     return this.userRepo.getAuth0User(auth0Id);
   }
 
+  /** The user a profile link (/profile/<username>) names. */
+  async getByUsername(username: string): Promise<Auth0UserDto> {
+    const user = username?.trim()
+      ? await this.userRepo.getByUsername(username)
+      : null;
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
   async getAgoraUser(agoraId: number): Promise<Auth0UserDto> {
     const user = await this.userRepo.getAgoraUser(agoraId);
     if (!user) {

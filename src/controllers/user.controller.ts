@@ -37,6 +37,15 @@ export class UserController {
         return viewer?.userId === id ? user : toPublicProfile(user);
     }
 
+    /** The profile a /profile/<username> link names: public, like the one above. */
+    @Get('username/:username')
+    @Public()
+    @UseGuards(OptionalJwtAuthGuard)
+    async getUserByUsername(@OptionalUser() viewer: UserModel | null, @Param('username') username: string) {
+        const user = await this.userService.getByUsername(username);
+        return viewer?.userId === user.auth0UserId ? user : toPublicProfile(user);
+    }
+
     /** GET /user/agora?ids=1,2,3 — who's behind these Agora ids (the call lobby's online list). */
     @Get('agora')
     async getAgoraUsers(@User() user: UserModel, @Query('ids') ids: string) {
