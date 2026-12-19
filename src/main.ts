@@ -5,13 +5,22 @@ import * as bodyParser from 'body-parser';
 import { Server as HttpServer } from 'node:http';
 
 import { AppModule } from './app.module';
+import { STRIPE_WEBHOOK_PATH } from './controllers/stripe-webhook.controller';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { AllExceptionsFilter } from './controllers/all-exceptions.filter';
 import { getCorsOrigins } from './cors-origins';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.use(bodyParser.json({ limit: '500mb' }));
+  app.use(
+    bodyParser.json({
+      limit: '500mb',
+      // Stripe signs the exact bytes it sent, so webhooks keep them for the check.
+      verify: (req: { url?: string; rawBody?: Buffer }, _res, buf) => {
+        if (req.url?.startsWith(STRIPE_WEBHOOK_PATH)) req.rawBody = buf;
+      },
+    }),
+  );
   app.use(bodyParser.urlencoded({ extended: true, limit: '500mb' }));
   app.useGlobalFilters(new AllExceptionsFilter());
   app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));

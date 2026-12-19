@@ -35,6 +35,7 @@ import {
   totalSeconds,
 } from './channel-rules';
 import { VideoService } from './video.service';
+import { lockedFor } from './watch-access';
 
 const DEFAULT_FEED_CHANNELS = 5;
 const MAX_FEED_CHANNELS = 20;
@@ -288,7 +289,10 @@ export class ChannelService {
     );
   }
 
-  /** A few channels that are on, ready to play, leaving out what this viewer blocked or reported. */
+  /**
+   * A few channels that are on, ready to play, leaving out what this viewer blocked or
+   * reported, and subscribers-only channels they don't subscribe to.
+   */
   async getFeed(viewerId?: string, limit?: number): Promise<ChannelDto[]> {
     const capped = Math.min(
       Math.max(Number(limit) || DEFAULT_FEED_CHANNELS, 1),
@@ -298,8 +302,15 @@ export class ChannelService {
       this.channelRepository.findEnabled(capped),
       this.moderationRepository.hiddenFor(viewerId),
     ]);
-    const visible = channels.filter(
+    const unblocked = channels.filter(
       (c) => !hidden.blockedUserIds.has(c.userId),
+    );
+    const subscribed = await this.videoService.subscribedTo(
+      viewerId,
+      unblocked.filter((c) => c.subscribersOnly).map((c) => c.userId),
+    );
+    const visible = unblocked.filter(
+      (c) => !c.subscribersOnly || !lockedFor(c.userId, viewerId, subscribed),
     );
     const playable = await Promise.all(
       visible.map((channel) =>
@@ -311,7 +322,10 @@ export class ChannelService {
     return playable.filter((c): c is ChannelDto => c !== null);
   }
 
-  /** One user's channel: their first that's on, if it has something to play. */
+  /**
+   * One user's channel: their first that's on, if it has something to play. A subscribers-only
+   * one comes back locked, with no videos, for anyone not subscribed.
+   */
   async getForUser(
     userId: string,
     viewerId?: string,
@@ -322,9 +336,14 @@ export class ChannelService {
     if (!channel) return null;
     const hidden = await this.moderationRepository.hiddenFor(viewerId);
     if (hidden.blockedUserIds.has(userId)) return null;
-    return this.toPlayable(channel, (video) =>
+    const playable = await this.toPlayable(channel, (video) =>
       hidden.reportedVideoIds.has(video.id as number),
     );
+    if (!playable || !channel.subscribersOnly) return playable;
+    const subscribed = await this.videoService.subscribedTo(viewerId, [userId]);
+    return lockedFor(userId, viewerId, subscribed)
+      ? { ...playable, locked: true, videos: [] }
+      : playable;
   }
 
   private async toMine(channel: Channel): Promise<MyChannelDto> {

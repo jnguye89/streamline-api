@@ -24,6 +24,8 @@ describe('ChannelService', () => {
   /** Every channel row, anyone's. */
   let all: Channel[];
   let removed: Channel | null;
+  /** Who pays whom: subscriber id -> creator ids. */
+  let paying: Record<string, string[]>;
 
   const make = (
     id: number,
@@ -58,6 +60,7 @@ describe('ChannelService', () => {
       videoIds: [],
     } as unknown as Channel;
     saved = null;
+    paying = {};
     hidden = { blockedUserIds: new Set(), reportedVideoIds: new Set() };
     minSeconds = undefined;
     const findByIds = (ids: number[]) =>
@@ -113,6 +116,14 @@ describe('ChannelService', () => {
       {
         withPlaybackUrls: (v: VideoDto) =>
           Promise.resolve({ ...v, videoPath: `signed:${v.videoPath}` }),
+        subscribedTo: (viewer: string | undefined, creators: string[]) =>
+          Promise.resolve(
+            new Set(
+              creators.filter(
+                (c) => viewer && (paying[viewer] ?? []).includes(c),
+              ),
+            ),
+          ),
       } as never,
       { get: () => minSeconds } as never,
       {
@@ -212,6 +223,45 @@ describe('ChannelService', () => {
       expect(feed.videos.map((v) => v.id)).toEqual([1]);
       hidden.blockedUserIds.add(owner);
       await expect(service.getFeed('auth0|viewer')).resolves.toEqual([]);
+    });
+
+    describe('subscribers only', () => {
+      const fan = 'auth0|fan';
+      beforeEach(() => {
+        channel.subscribersOnly = true;
+        channel.videoIds = [3, 1];
+        paying = { [fan]: [owner] };
+      });
+
+      it.each([undefined, 'auth0|stranger'])(
+        'is left out of the feed for %s',
+        async (who) => {
+          await expect(service.getFeed(who)).resolves.toEqual([]);
+        },
+      );
+
+      it.each([undefined, 'auth0|stranger'])(
+        'shows locked, with nothing to play, on the profile for %s',
+        async (who) => {
+          await expect(service.getForUser(owner, who)).resolves.toMatchObject({
+            id: 9,
+            subscribersOnly: true,
+            locked: true,
+            videos: [],
+          });
+        },
+      );
+
+      it.each([fan, owner])('plays for %s', async (who) => {
+        const [feed] = await service.getFeed(who);
+        expect(feed.videos.map((v) => v.id)).toEqual([3, 1]);
+        const mine = await service.getForUser(owner, who);
+        expect(mine?.locked).toBeUndefined();
+        expect(mine?.videos.map((v) => v.videoPath)).toEqual([
+          'signed:3.mp4',
+          'signed:1.mp4',
+        ]);
+      });
     });
   });
 

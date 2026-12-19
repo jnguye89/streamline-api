@@ -14,6 +14,7 @@ interface ManagementUserResponse {
   nickname?: string;
   name?: string;
   email?: string;
+  email_verified?: boolean;
   picture?: string;
 }
 
@@ -68,6 +69,24 @@ export class Auth0Service {
       username,
       picture: data.picture ?? null,
     };
+  }
+
+  /**
+   * Their email address if Auth0 has checked it's theirs, otherwise null: Stripe sends
+   * receipts there, so an unchecked address could send someone else's receipts astray.
+   */
+  async getVerifiedEmail(auth0UserId: string): Promise<string | null> {
+    const token = await this.getToken();
+    const { data } = await firstValueFrom(
+      this.http.get<ManagementUserResponse>(
+        `${process.env.AUTH0_MGMT_URL}/api/v2/users/${encodeURIComponent(auth0UserId)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          params: { fields: 'email,email_verified', include_fields: true },
+        },
+      ),
+    );
+    return data.email && data.email_verified ? data.email : null;
   }
 
   /**

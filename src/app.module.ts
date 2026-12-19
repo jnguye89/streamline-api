@@ -46,12 +46,19 @@ import { Thread } from './entity/thread.entity';
 import { User } from './entity/user.entity';
 import { UserRepository } from './repositories/user.repository';
 import { UserService } from './services/user.service';
+import { CreatorEarningsService } from './services/creator-earnings.service';
+import { PayoutRunService } from './services/payout-run.service';
+import { PayoutRunController } from './controllers/payout-run.controller';
+import { CreatorPayoutsService } from './services/creator-payouts.service';
+import { StripeService } from './services/third-party/stripe.service';
 import { AccountDeletionService } from './services/account-deletion.service';
 import { ModerationService } from './services/moderation.service';
 import { ModerationRepository } from './repositories/moderation.repository';
 import { ModerationController } from './controllers/moderation.controller';
 import { Report } from './entity/report.entity';
 import { UserBlock } from './entity/user-block.entity';
+import { Subscription } from './entity/subscription.entity';
+import { SubscriptionRepository } from './repositories/subscription.repository';
 import { Auth0Service } from './services/third-party/auth0.service';
 import { DeviceAuthService } from './services/device-auth.service';
 import { DeviceAuthController } from './controllers/device-auth/device-auth.controller';
@@ -62,6 +69,10 @@ import { LogService } from './services/log.service';
 import { CallController } from './controllers/call/call.controller';
 import { AgoraTokenService } from './services/third-party/agora/agora-token.service';
 import { UserController } from './controllers/user.controller';
+import { CreatorPayoutsController } from './controllers/creator-payouts.controller';
+import { SubscriptionsController } from './controllers/subscriptions.controller';
+import { StripeWebhookController } from './controllers/stripe-webhook.controller';
+import { SubscriptionsService } from './services/subscriptions.service';
 import { AgoraRecordingService } from './services/third-party/agora/agora-recording.service';
 import { Podcast } from './entity/podcast.entity';
 import { PodcastRepository } from './repositories/podcast.repository';
@@ -174,6 +185,7 @@ import { PosterController } from './controllers/poster.controller';
       Multistream,
       Report,
       UserBlock,
+      Subscription,
       Channel,
       PlannedLive,
       Poster,
@@ -181,6 +193,7 @@ import { PosterController } from './controllers/poster.controller';
   ],
   controllers: [
     AppController,
+    PayoutRunController,
     VideoController,
     StreamController,
     ListenController,
@@ -190,6 +203,9 @@ import { PosterController } from './controllers/poster.controller';
     ThreadController,
     CallController,
     UserController,
+    CreatorPayoutsController,
+    SubscriptionsController,
+    StripeWebhookController,
     DeviceAuthController,
     ElevenLabsController,
     YoutubeChannelController,
@@ -240,6 +256,12 @@ import { PosterController } from './controllers/poster.controller';
     ThreadRepository,
     UserRepository,
     UserService,
+    CreatorPayoutsService,
+    CreatorEarningsService,
+    PayoutRunService,
+    SubscriptionRepository,
+    SubscriptionsService,
+    StripeService,
     AccountDeletionService,
     ModerationService,
     ModerationRepository,

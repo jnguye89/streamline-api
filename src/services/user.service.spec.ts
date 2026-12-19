@@ -351,7 +351,14 @@ describe('UserService', () => {
       ).resolves.toEqual({ priceCents: 999 });
     });
 
-    it.each([99, 299, 1499, 2500, 99999])('saves %d', async (priceCents) => {
+    it('reads a price from before the $2.99 minimum as $2.99', async () => {
+      const { service } = await setup(99);
+      await expect(
+        service.getSubscriptionSettings(auth0UserId),
+      ).resolves.toEqual({ priceCents: 299 });
+    });
+
+    it.each([299, 300, 1499, 2500, 99999])('saves %d', async (priceCents) => {
       const { service, userRepo } = await setup();
       await expect(
         service.setSubscriptionSettings(auth0UserId, { priceCents }),
@@ -364,7 +371,8 @@ describe('UserService', () => {
 
     it.each([
       { priceCents: 0 },
-      { priceCents: 98 },
+      { priceCents: 99 },
+      { priceCents: 298 },
       { priceCents: 100000 },
       { priceCents: 4.99 },
       { priceCents: '499' },

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Logger, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { MIN_ACCOUNT_AGE } from "src/auth/age";
 import { OptionalJwtAuthGuard } from "src/auth/optional-jwt-auth.guard";
@@ -7,13 +7,17 @@ import { Public } from "src/auth/public.decorator";
 import { User } from "src/auth/user.decorator";
 import { UserModel } from "src/models/user.model";
 import { AccountDeletionService } from "src/services/account-deletion.service";
+import { SubscriptionsService } from "src/services/subscriptions.service";
 import { PROFILE_PICTURE_MAX_BYTES, toPublicProfile, UserService } from "src/services/user.service";
 
 @Controller('user')
 export class UserController {
+    private readonly logger = new Logger(UserController.name);
+
     constructor(
         private readonly userService: UserService,
         private readonly accountDeletionService: AccountDeletionService,
+        private readonly subscriptionsService: SubscriptionsService,
     ) { }
 
     @Get()
@@ -104,12 +108,18 @@ export class UserController {
     }
 
     /**
-     * Body: { priceCents: 99..99999 }. One price for everything their subscribers get; changing
-     * it changes it everywhere.
+     * Body: { priceCents: 299..99999 }. One price for everything their subscribers get; changing
+     * it changes it everywhere. New subscribers pay it; a cut also reaches current subscribers
+     * from their next renewal, while a raise leaves them at their price.
      */
     @Put('me/subscription')
     async setSubscriptionSettings(@User() user: UserModel, @Body() body: unknown) {
-        return this.userService.setSubscriptionSettings(user.userId, body);
+        const saved = await this.userService.setSubscriptionSettings(user.userId, body);
+        // Not waited for: Stripe is told in the background, so saving stays quick.
+        this.subscriptionsService.passOnPriceCut(user.userId).catch((e) =>
+            this.logger.warn(`Couldn't pass on ${user.userId}'s price: ${e instanceof Error ? e.message : e}`),
+        );
+        return saved;
     }
 
     /** Records that the signed-in user agreed to the terms of use. */

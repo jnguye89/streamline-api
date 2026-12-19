@@ -11,4 +11,9 @@ export class Auth0UserDto {
     birthDate?: string | null;
     liveAudience?: LiveAudience;
     subscriptionPriceCents?: number;
+    stripeAccountId?: string | null;
+    stripeCustomerId?: string | null;
+    stripeProductId?: string | null;
+    stripePriceId?: string | null;
+    stripePriceCents?: number | null;
 }
