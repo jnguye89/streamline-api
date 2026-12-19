@@ -13,7 +13,6 @@ import { VideoProgressRepository } from 'src/repositories/video-progress.reposit
 import { VideoLikeRepository } from 'src/repositories/video-like.repository';
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { YoutubeVideoCacheRepository } from 'src/repositories/youtube-video-cache.repository';
-import { Video } from 'src/entity/video.entity';
 import {
   UpdateVideoVisibilityDto,
   VideoDto,
@@ -23,6 +22,8 @@ import { VideoVisibility } from 'src/enums/video-visibility.enum';
 import { resolveVisibility } from './video-visibility';
 import { YoutubeVideoDto } from 'src/dto/youtube-video.dto';
 import { ChannelRepository } from 'src/repositories/channel.repository';
+import { SubscriptionRepository } from 'src/repositories/subscription.repository';
+import { isLockedVideo, lockedCopy } from './watch-access';
 
 const DEFAULT_FEED_LIMIT = 20;
 const MAX_FEED_LIMIT = 100;
@@ -80,11 +81,38 @@ export class VideoService implements OnModuleInit {
     private youtubeVideoCacheRepository: YoutubeVideoCacheRepository,
     private moderationRepository: ModerationRepository,
     private channelRepository: ChannelRepository,
+    private subscriptionRepository: SubscriptionRepository,
   ) {}
 
   async onModuleInit(): Promise<void> {
     const ids = await this.videoRepository.findFeedIds();
     await this.videoFeedRepository.seedMasterSet(ids);
+  }
+
+  /**
+   * Which of these creators the viewer subscribes to: what unlocks their Subscribers videos.
+   * Empty signed out.
+   */
+  async subscribedTo(
+    viewerId: string | undefined,
+    creatorIds: Iterable<string>,
+  ): Promise<Set<string>> {
+    const ids = [...new Set(creatorIds)].filter((id) => id !== viewerId);
+    if (!viewerId || !ids.length) return new Set();
+    return this.subscriptionRepository.subscribedCreatorIds(viewerId, ids);
+  }
+
+  /** subscribedTo, asking only about the owners of these videos' Subscribers videos. */
+  private subscribedToOwnersOf(
+    videos: VideoDto[],
+    viewerId: string | undefined,
+  ): Promise<Set<string>> {
+    return this.subscribedTo(
+      viewerId,
+      videos
+        .filter((v) => v.visibility === VideoVisibility.SUBSCRIBERS)
+        .map((v) => v.user),
+    );
   }
 
   async getSignedUrl(key: string): Promise<string> {
@@ -114,11 +142,16 @@ export class VideoService implements OnModuleInit {
       this.videoRepository.findByIds(ids),
       this.moderationRepository.hiddenFor(userId),
     ]);
-    const videos = found.filter(
+    const shown = found.filter(
       (video) =>
         video.visibility !== VideoVisibility.PRIVATE &&
         !hidden.blockedUserIds.has(video.user) &&
         !hidden.reportedVideoIds.has(video.id as number),
+    );
+    // The feed plays as it scrolls, so Subscribers videos are only in it for subscribers.
+    const subscribed = await this.subscribedToOwnersOf(shown, userId);
+    const videos = shown.filter(
+      (video) => !isLockedVideo(video, userId, subscribed),
     );
 
     const progressByVideoId = new Map<number, number>();
@@ -165,11 +198,17 @@ export class VideoService implements OnModuleInit {
    * "back to the video I was watching" flow after visiting a profile page)
    * that can't just wait for it to randomly turn up. Null if the video
    * doesn't exist (deleted, or a bad id), or is private and not the
-   * viewer's. Admins may open a private one, to judge a report about it.
+   * viewer's. Admins may open a private one, to judge a report about it. A Subscribers
+   * video for someone not subscribed comes back locked, without links that play it.
    */
   async getVideoById(id: number, userId?: string): Promise<VideoDto | null> {
     const [video] = await this.videoRepository.findByIds([id]);
     if (!video || (!canWatch(video, userId) && !isAdmin(userId))) return null;
+    const locked = isLockedVideo(
+      video,
+      userId,
+      await this.subscribedToOwnersOf([video], userId),
+    );
 
     let resumeTimestamp = 0;
     let liked = false;
@@ -184,7 +223,7 @@ export class VideoService implements OnModuleInit {
     }
 
     return {
-      ...(await this.attachSignedUrls(video)),
+      ...(locked ? lockedCopy(video) : await this.attachSignedUrls(video)),
       source: 'S3',
       resumeTimestamp,
       liked,
@@ -199,6 +238,9 @@ export class VideoService implements OnModuleInit {
 
     const [video] = await this.videoRepository.findByIds([progress.videoId]);
     if (!video || !canWatch(video, userId)) return null;
+    // A Subscribers video after their subscription ended: nothing to carry on with.
+    const subscribed = await this.subscribedToOwnersOf([video], userId);
+    if (isLockedVideo(video, userId, subscribed)) return null;
 
     const likedIds = await this.videoLikeRepository.findLikedVideoIds(userId, [
       progress.videoId,
@@ -243,16 +285,24 @@ export class VideoService implements OnModuleInit {
     return await this.videoRepository.findByVideoPath(videoPath);
   }
 
-  /** A profile's videos, as the viewer (undefined: signed out) may see them. */
+  /**
+   * A profile's videos, as the viewer (undefined: signed out) may see them. Their Subscribers
+   * videos are listed locked for anyone not subscribed, so they see what subscribing gets them.
+   */
   async getDbVideosByUserId(
     userId: string,
     viewerId?: string,
   ): Promise<VideoDto[]> {
-    const videos = await this.videoRepository.findAllByUserId(userId);
+    const videos = (await this.videoRepository.findAllByUserId(userId)).filter(
+      (video) => canWatch(video, viewerId),
+    );
+    const subscribed = await this.subscribedToOwnersOf(videos, viewerId);
     return Promise.all(
-      videos
-        .filter((video) => canWatch(video, viewerId))
-        .map((video) => this.attachSignedUrls(video)),
+      videos.map((video) =>
+        isLockedVideo(video, viewerId, subscribed)
+          ? lockedCopy(video)
+          : this.attachSignedUrls(video),
+      ),
     );
   }
 

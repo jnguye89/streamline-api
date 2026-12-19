@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Like, Repository } from 'typeorm';
+import { In, IsNull, Like, Not, Repository } from 'typeorm';
 
 import { Auth0UserDto } from 'src/dto/auth0-user.dto';
 import { User } from 'src/entity/user.entity';
@@ -67,6 +67,48 @@ export class UserRepository {
     subscriptionPriceCents: number,
   ): Promise<void> {
     await this.userRepo.update({ auth0UserId }, { subscriptionPriceCents });
+  }
+
+  /** Everyone with a Stripe account for getting paid, for the monthly payout run. */
+  async withStripeAccounts(): Promise<
+    { auth0UserId: string; stripeAccountId: string }[]
+  > {
+    const users = await this.userRepo.find({
+      select: { auth0UserId: true, stripeAccountId: true },
+      where: { stripeAccountId: Not(IsNull()) },
+    });
+    return users.map((u) => ({
+      auth0UserId: u.auth0UserId,
+      stripeAccountId: u.stripeAccountId!,
+    }));
+  }
+
+  async setStripeAccountId(
+    auth0UserId: string,
+    stripeAccountId: string | null,
+  ): Promise<void> {
+    await this.userRepo.update({ auth0UserId }, { stripeAccountId });
+  }
+
+  async setStripeCustomerId(
+    auth0UserId: string,
+    stripeCustomerId: string | null,
+  ): Promise<void> {
+    await this.userRepo.update({ auth0UserId }, { stripeCustomerId });
+  }
+
+  async setStripePrice(
+    auth0UserId: string,
+    price: { productId: string; priceId: string; priceCents: number },
+  ): Promise<void> {
+    await this.userRepo.update(
+      { auth0UserId },
+      {
+        stripeProductId: price.productId,
+        stripePriceId: price.priceId,
+        stripePriceCents: price.priceCents,
+      },
+    );
   }
 
   async setBirthDate(auth0UserId: string, birthDate: string): Promise<void> {

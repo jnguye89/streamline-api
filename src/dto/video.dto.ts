@@ -21,6 +21,11 @@ export class VideoDto {
   thumbnailUrl?: string;
   /** Seconds; null until it's been read. */
   durationSeconds?: number | null;
+  /**
+   * A Subscribers video for someone not subscribed: listed, but videoPath is empty and there's
+   * no processedPath, so it can't be played.
+   */
+  locked?: boolean;
   /** Set only for source: 'YOUTUBE' entries, which have no DB id. */
   externalId?: string;
   /** Set only for source: 'YOUTUBE' entries — link to the video on youtube.com, for a "watch on YouTube" link. videoPath is the embeddable URL to actually play it. */

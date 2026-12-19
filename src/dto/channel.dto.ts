@@ -78,6 +78,8 @@ export interface ChannelDto {
   subscribersOnly: boolean;
   adBreaks: boolean;
   totalSeconds: number;
+  /** Subscribers only, and the viewer isn't subscribed: videos is then empty. */
+  locked?: boolean;
   /** In play order, ready to play. */
   videos: VideoDto[];
 }

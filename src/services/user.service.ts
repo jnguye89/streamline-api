@@ -23,6 +23,7 @@ import { UserRepository } from 'src/repositories/user.repository';
 import { Auth0Service } from './third-party/auth0.service';
 import { parseLiveAudience } from './live-audience';
 import {
+  atLeastMinimum,
   DEFAULT_SUBSCRIPTION_PRICE_CENTS,
   parseSubscriptionPrice,
 } from './subscription-price';
@@ -260,7 +261,9 @@ export class UserService {
   ): Promise<SubscriptionSettingsDto> {
     const user = await this.getUser(auth0UserId);
     return {
-      priceCents: user.subscriptionPriceCents ?? DEFAULT_SUBSCRIPTION_PRICE_CENTS,
+      priceCents: atLeastMinimum(
+        user.subscriptionPriceCents ?? DEFAULT_SUBSCRIPTION_PRICE_CENTS,
+      ),
     };
   }
 

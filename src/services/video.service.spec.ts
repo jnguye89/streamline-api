@@ -29,8 +29,19 @@ describe('VideoService: who can watch', () => {
     popRandomUnseen: jest.Mock;
   };
   let service: VideoService;
+  /** Who pays whom: subscriber id -> creator ids. */
+  let paying: Record<string, string[]>;
+  let subscriptions: { subscribedCreatorIds: jest.Mock };
 
   beforeEach(() => {
+    paying = {};
+    subscriptions = {
+      subscribedCreatorIds: jest.fn((fan: string, creators: string[]) =>
+        Promise.resolve(
+          new Set(creators.filter((c) => (paying[fan] ?? []).includes(c))),
+        ),
+      ),
+    };
     video = {
       id: 7,
       user: owner,
@@ -80,6 +91,7 @@ describe('VideoService: who can watch', () => {
           }),
       } as never,
       channels as never,
+      subscriptions as never,
     );
   });
 
@@ -146,8 +158,70 @@ describe('VideoService: who can watch', () => {
     });
   });
 
+  describe('a Subscribers video', () => {
+    const fan = 'auth0|fan';
+    const stranger = 'auth0|stranger';
+    beforeEach(() => {
+      video.visibility = VideoVisibility.SUBSCRIBERS;
+      video.processedPath = 'a.m3u8';
+      paying = { [fan]: [owner] };
+    });
+
+    it.each([undefined, stranger])(
+      'is listed locked, without links, for %s',
+      async (who) => {
+        const locked = { id: 7, videoPath: '', locked: true };
+        await expect(service.getVideoById(7, who)).resolves.toMatchObject(
+          locked,
+        );
+        await expect(service.getVideoById(7, who)).resolves.not.toHaveProperty(
+          'processedPath',
+        );
+        const [listed] = await service.getDbVideosByUserId(owner, who);
+        expect(listed).toMatchObject(locked);
+        expect(listed).not.toHaveProperty('processedPath');
+      },
+    );
+
+    it('stays out of the feed and continue watching for non-subscribers', async () => {
+      await expect(service.getAllVideos(stranger)).resolves.toEqual([]);
+      await expect(service.getAllVideos()).resolves.toEqual([]);
+      await expect(service.getContinueWatching(stranger)).resolves.toBeNull();
+    });
+
+    it.each([fan, owner])('plays for %s', async (who) => {
+      await expect(service.getVideoById(7, who)).resolves.toMatchObject({
+        videoPath: 'signed:a.mp4',
+        processedPath: 'signed:a.m3u8',
+      });
+      await expect(service.getVideoById(7, who)).resolves.not.toHaveProperty(
+        'locked',
+      );
+      await expect(
+        service.getDbVideosByUserId(owner, who),
+      ).resolves.toMatchObject([{ videoPath: 'signed:a.mp4' }]);
+      await expect(service.getContinueWatching(who)).resolves.toMatchObject({
+        id: 7,
+      });
+    });
+
+    it('is in a subscriber’s feed', async () => {
+      await expect(service.getAllVideos(fan)).resolves.toMatchObject([
+        { id: 7, videoPath: 'signed:a.mp4' },
+      ]);
+    });
+
+    it('doesn’t ask about subscriptions signed out, or for your own videos', async () => {
+      await service.getDbVideosByUserId(owner);
+      await service.getDbVideosByUserId(owner, owner);
+      expect(subscriptions.subscribedCreatorIds).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(
-    Object.values(VideoVisibility).filter((v) => v !== VideoVisibility.PRIVATE),
+    Object.values(VideoVisibility).filter(
+      (v) => v !== VideoVisibility.PRIVATE && v !== VideoVisibility.SUBSCRIBERS,
+    ),
   )('everyone can still watch %s', async (visibility) => {
     video.visibility = visibility;
     await expect(service.getVideoById(7)).resolves.toMatchObject({ id: 7 });

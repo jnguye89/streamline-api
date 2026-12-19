@@ -56,6 +56,29 @@ export class User {
     @Column({ name: "subscription_price_cents", type: "int", default: 499 })
     subscriptionPriceCents!: number;
 
+    /** Their Stripe Connect account (acct_...), once they've started signing up to get paid. */
+    @Column({ name: "stripe_account_id", type: "varchar", length: 255, nullable: true })
+    stripeAccountId!: string | null;
+
+    /** Their Stripe customer (cus_...), once they've subscribed to someone: reused each time. */
+    @Column({ name: "stripe_customer_id", type: "varchar", length: 255, nullable: true })
+    stripeCustomerId!: string | null;
+
+    /** The Stripe product their subscribers pay for (prod_...), made at the first checkout. */
+    @Column({ name: "stripe_product_id", type: "varchar", length: 255, nullable: true })
+    stripeProductId!: string | null;
+
+    /**
+     * The Stripe price new subscribers pay (price_...) and its amount in cents. A new one is
+     * made when subscriptionPriceCents no longer matches; people already subscribed stay on
+     * the price they signed up at.
+     */
+    @Column({ name: "stripe_price_id", type: "varchar", length: 255, nullable: true })
+    stripePriceId!: string | null;
+
+    @Column({ name: "stripe_price_cents", type: "int", nullable: true })
+    stripePriceCents!: number | null;
+
     @OneToMany(() => Thread, (t) => t.user)
     threads!: Thread[];
 
