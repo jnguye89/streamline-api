@@ -143,6 +143,19 @@ export class UserRepository {
     return user ? ({ ...user } as Auth0UserDto) : null;
   }
 
+  /**
+   * The (not deleted) user with exactly this username. Usernames come from Auth0, which keeps
+   * them unique; should two rows ever share one, the pick is still always the same one.
+   */
+  async getByUsername(username: string): Promise<Auth0UserDto | null> {
+    const user = await this.userRepo.findOne({
+      where: { username, deletedAt: IsNull() },
+      order: { auth0UserId: 'ASC' },
+    });
+
+    return user ? ({ ...user } as Auth0UserDto) : null;
+  }
+
   /** The (not deleted) users with these Agora ids. */
   async findByAgoraIds(agoraIds: number[]): Promise<Auth0UserDto[]> {
     if (!agoraIds.length) return [];
