@@ -138,7 +138,7 @@ describe('CreatorPayoutsService', () => {
         metadata: { auth0UserId },
       });
       expect(options).toEqual({
-        idempotencyKey: `connect-account-${auth0UserId}-first`,
+        idempotencyKey: `connect-account-${auth0UserId}-first-${Math.floor(Date.now() / 60_000)}`,
       });
       expect(userRepo.setStripeAccountId).toHaveBeenCalledWith(
         auth0UserId,
@@ -150,6 +150,28 @@ describe('CreatorPayoutsService', () => {
         return_url: urls.returnUrl,
         refresh_url: urls.refreshUrl,
       });
+    });
+
+    it('tries Stripe again after a failure instead of replaying the saved one', async () => {
+      const { service, client } = setup({ stripeAccountId: null });
+      const now = jest
+        .spyOn(Date, 'now')
+        .mockReturnValue(Date.UTC(2026, 11, 20, 4, 26));
+      client.accounts.create.mockRejectedValueOnce(
+        stripeError('invalid_request'),
+      );
+      await expect(
+        service.startOnboarding(auth0UserId, urls),
+      ).rejects.toBeDefined();
+      now.mockReturnValue(Date.UTC(2026, 11, 20, 4, 52));
+      await service.startOnboarding(auth0UserId, urls);
+      const keys = client.accounts.create.mock.calls.map(
+        (c) =>
+          (c as unknown as [unknown, { idempotencyKey: string }])[1]
+            .idempotencyKey,
+      );
+      expect(keys[0]).not.toEqual(keys[1]);
+      now.mockRestore();
     });
 
     it('reuses the account they already have', async () => {

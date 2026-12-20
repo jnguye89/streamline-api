@@ -89,9 +89,11 @@ export class CreatorPayoutsService {
               metadata: { auth0UserId },
             },
             // Two taps at once still make one account. Keyed by the account it replaces too, so
-            // one Stripe forgot isn't handed back again.
+            // one Stripe forgot isn't handed back again, and by the minute: Stripe replays a
+            // key's first answer for 24 hours, errors included, so a fixed key would keep
+            // returning an old failure (say, from before Connect was approved) to every retry.
             {
-              idempotencyKey: `connect-account-${auth0UserId}-${user.stripeAccountId ?? 'first'}`,
+              idempotencyKey: `connect-account-${auth0UserId}-${user.stripeAccountId ?? 'first'}-${minuteOf(Date.now())}`,
             },
           ),
         this.logger,
@@ -166,4 +168,9 @@ export class CreatorPayoutsService {
       });
     }
   }
+}
+
+/** Minutes since 1970: one idempotency window, wide enough for a double tap. */
+function minuteOf(ms: number): number {
+  return Math.floor(ms / 60_000);
 }
