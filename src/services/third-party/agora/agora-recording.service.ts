@@ -9,6 +9,7 @@ import { VideoRepository } from 'src/repositories/video.repository';
 import { VideoDto } from 'src/dto/video.dto';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { VideoQueueService } from 'src/services/video-queue.service';
+import { S3Service } from 'src/services/third-party/s3.service';
 
 @Injectable()
 export class AgoraRecordingService {
@@ -21,6 +22,7 @@ export class AgoraRecordingService {
     private videoRepository: VideoRepository,
     private videoQueueService: VideoQueueService,
     private agoraStreamRepository: AgoraStreamRepository,
+    private s3Service: S3Service,
   ) {}
 
   async getResourceId(channelName: string, userId: string) {
@@ -177,6 +179,15 @@ export class AgoraRecordingService {
     } as VideoDto;
     //console.log('creating s3 video record: ', videoDto);
     await this.videoRepository.create(videoDto);
+
+    // Agora also writes an HLS copy (.m3u8 + .ts) that nothing uses. Deleted in the background:
+    // a failure here mustn't fail ending the live, and the cleanup script catches anything missed.
+    void this.s3Service
+      .deleteRecordingHls(videoPath)
+      .then((n) => n && console.log(`Deleted ${n} HLS files for ${videoPath}`))
+      .catch((err) =>
+        console.error('Could not delete HLS files for', videoPath, err),
+      );
 
     return videoPath.split('/').findLast(() => true); // extract file name from path;
   }

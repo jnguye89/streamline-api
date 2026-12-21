@@ -10,7 +10,10 @@ import Stripe from 'stripe';
 
 import { Auth0UserDto } from 'src/dto/auth0-user.dto';
 import { Subscription } from 'src/entity/subscription.entity';
-import { SubscriptionRepository } from 'src/repositories/subscription.repository';
+import {
+  ENDED_STATUSES,
+  SubscriptionRepository,
+} from 'src/repositories/subscription.repository';
 import { UserRepository } from 'src/repositories/user.repository';
 import { CreatorPayoutsService } from './creator-payouts.service';
 import {
@@ -20,6 +23,7 @@ import {
 import {
   callStripe,
   isMissingInStripe,
+  isStripeError,
   toHttpError,
 } from './third-party/stripe-errors';
 import { Auth0Service } from './third-party/auth0.service';
@@ -53,6 +57,11 @@ export function isSubscribed(
   return (
     !!sub && (SUBSCRIBED_STATUSES as readonly string[]).includes(sub.status)
   );
+}
+
+/** Whether Stripe will never charge for this subscription again. */
+function hasEnded(sub: Pick<Stripe.Subscription, 'status'>): boolean {
+  return (ENDED_STATUSES as readonly string[]).includes(sub.status);
 }
 
 /** What a profile shows about subscribing to its creator, for whoever's looking. */
@@ -177,6 +186,121 @@ export class SubscriptionsService {
         this.logger,
       );
     return { url: session.url };
+  }
+
+  /**
+   * Ends every subscription involving someone whose account is being deleted, so nobody is
+   * charged because of it afterwards:
+   * - what they subscribe to stops now, with no refund: they chose to leave;
+   * - what others subscribe to of theirs stops now, and each subscriber gets the current
+   *   month back, taken from the creator's share and skriin's fee alike.
+   * Throws (a 502) if Stripe can't do all of it, so the account isn't deleted with charges
+   * still running. Safe to run again: done steps are skipped or repeat harmlessly.
+   */
+  async endForDeletedAccount(
+    userId: string,
+  ): Promise<{ cancelled: number; refunded: number }> {
+    let cancelled = 0;
+    let refunded = 0;
+    try {
+      const user = await this.users.getUser(userId);
+      if (user?.stripeCustomerId) {
+        for await (const sub of this.stripe.client.subscriptions.list({
+          customer: user.stripeCustomerId,
+          status: 'all',
+          limit: 100,
+        })) {
+          if (hasEnded(sub)) continue;
+          await this.cancelNow(sub.id);
+          cancelled++;
+        }
+      }
+      for (const row of await this.subscriptions.unendedTo(userId)) {
+        const sub = await this.retrieveOrNull(row.stripeSubscriptionId);
+        if (!sub || hasEnded(sub)) continue;
+        // Refund before cancelling: a retry skips cancelled subscriptions.
+        refunded += await this.refundCurrentMonth(sub);
+        await this.cancelNow(sub.id);
+        cancelled++;
+      }
+    } catch (e) {
+      throw toHttpError(e, this.logger);
+    }
+    this.logger.log(
+      `Account ${userId} deleted: cancelled ${cancelled} subscriptions, refunded ${refunded} payments`,
+    );
+    return { cancelled, refunded };
+  }
+
+  private async cancelNow(stripeSubscriptionId: string): Promise<void> {
+    await this.stripe.client.subscriptions.cancel(
+      stripeSubscriptionId,
+      { prorate: false, invoice_now: false },
+      { idempotencyKey: `account-deleted-cancel-${stripeSubscriptionId}` },
+    );
+    // The webhook says the same soon; this updates who can watch without waiting for it.
+    await this.syncFromStripe(stripeSubscriptionId).catch((e: unknown) =>
+      this.logger.warn(
+        `Couldn't resync ${stripeSubscriptionId}: ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
+  }
+
+  /** Gives back what was paid for the month underway, if it was paid. How many refunds. */
+  private async refundCurrentMonth(sub: Stripe.Subscription): Promise<number> {
+    const latest = sub.latest_invoice;
+    const invoiceId = typeof latest === 'string' ? latest : latest?.id;
+    if (!invoiceId) return 0;
+    const invoice = await this.stripe.client.invoices.retrieve(invoiceId);
+    if (invoice.status !== 'paid' || !invoice.amount_paid) return 0;
+    let refunded = 0;
+    for await (const paid of this.stripe.client.invoicePayments.list({
+      invoice: invoiceId,
+      status: 'paid',
+    })) {
+      const { payment } = paid;
+      const paymentIntent =
+        typeof payment.payment_intent === 'string'
+          ? payment.payment_intent
+          : payment.payment_intent?.id;
+      const charge =
+        typeof payment.charge === 'string'
+          ? payment.charge
+          : payment.charge?.id;
+      if (!paymentIntent && !charge) continue;
+      try {
+        await this.stripe.client.refunds.create(
+          {
+            ...(paymentIntent ? { payment_intent: paymentIntent } : { charge }),
+            // Back out of the creator's account and skriin's fee, like the payment came in.
+            reverse_transfer: true,
+            refund_application_fee: true,
+            metadata: { reason: 'creator_account_deleted' },
+          },
+          { idempotencyKey: `account-deleted-refund-${paid.id}` },
+        );
+        refunded++;
+      } catch (e) {
+        // Refunded already (a retry, or by hand in the dashboard): that's the goal anyway.
+        if (isStripeError(e) && e.code === 'charge_already_refunded') continue;
+        throw e;
+      }
+    }
+    return refunded;
+  }
+
+  private async retrieveOrNull(
+    stripeSubscriptionId: string,
+  ): Promise<Stripe.Subscription | null> {
+    try {
+      return await this.stripe.client.subscriptions.retrieve(
+        stripeSubscriptionId,
+      );
+    } catch (e) {
+      // Gone from Stripe (test data, or test and live keys mixed): nothing to charge.
+      if (isMissingInStripe(e)) return null;
+      throw e;
+    }
   }
 
   /** Handles one verified webhook event. Unknown types are ignored. */

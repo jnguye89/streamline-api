@@ -23,7 +23,9 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "start:worker:prod": "node -r tsconfig-paths/register dist/worker.js",
     "backfill:durations": "ts-node -r tsconfig-paths/register src/scripts/backfill-durations.ts",
-    "backfill:durations:prod": "node -r tsconfig-paths/register dist/scripts/backfill-durations.js"
+    "backfill:durations:prod": "node -r tsconfig-paths/register dist/scripts/backfill-durations.js",
+    "cleanup:recording-hls": "ts-node -r tsconfig-paths/register src/scripts/cleanup-recording-hls.ts",
+    "cleanup:recording-hls:prod": "node -r tsconfig-paths/register dist/scripts/cleanup-recording-hls.js"
   },
   "dependencies": {
     "@aws-sdk/client-ivs": "^3.830.0",
