@@ -6,7 +6,12 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectsCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
+import {
+  recordingStemOfHls,
+  recordingStemOfMp4,
+} from './agora/recording-files';
 import { v4 as uuidv4 } from 'uuid';
 import mime from 'mime-types'; // not 'mime'
 import { Readable } from 'stream';
@@ -126,6 +131,52 @@ export class S3Service {
         );
       }
     }
+  }
+
+  /** Every key that starts with `prefix`, across all pages of results. */
+  async listKeys(prefix: string): Promise<string[]> {
+    const keys: string[] = [];
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          ContinuationToken,
+        }),
+      );
+      for (const item of page.Contents ?? []) if (item.Key) keys.push(item.Key);
+      ContinuationToken = page.IsTruncated
+        ? page.NextContinuationToken
+        : undefined;
+    } while (ContinuationToken);
+    return keys;
+  }
+
+  /** Whether `key` is in the bucket. */
+  async exists(key: string): Promise<boolean> {
+    try {
+      await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return true;
+    } catch (err) {
+      if ((err as { name?: string }).name === 'NotFound') return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Deletes the HLS copy (.m3u8 playlist and .ts segments) Agora writes beside a recording's
+   * mp4. Does nothing unless the mp4 is in the bucket, so a recording is never left with no
+   * copy. Returns how many files were deleted.
+   */
+  async deleteRecordingHls(mp4Key: string): Promise<number> {
+    const stem = recordingStemOfMp4(mp4Key);
+    if (!stem || !(await this.exists(mp4Key))) return 0;
+    const hls = (await this.listKeys(stem)).filter(
+      (key) => recordingStemOfHls(key) === stem,
+    );
+    await this.deleteObjects(hls);
+    return hls.length;
   }
 
   async listFiles(prefix = 'uploads'): Promise<string[]> {

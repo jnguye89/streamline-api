@@ -5,6 +5,7 @@ import { AgoraRecordingService } from './agora-recording.service';
 describe('AgoraRecordingService: the saved video', () => {
   async function stop(stream: object | null) {
     const create = jest.fn(() => Promise.resolve({}));
+    const deleteRecordingHls = jest.fn(() => Promise.resolve(0));
     const service = new AgoraRecordingService(
       { createBasicAuthToken: () => 'x' } as never,
       {
@@ -29,8 +30,10 @@ describe('AgoraRecordingService: the saved video', () => {
       { create } as never,
       {} as never,
       { findByChannelName: () => Promise.resolve(stream) } as never,
+      { deleteRecordingHls } as never,
     );
     await service.stopRecording('c');
+    expect(deleteRecordingHls).toHaveBeenCalledWith('videos/original/a.mp4');
     return create;
   }
 

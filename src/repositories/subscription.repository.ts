@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 
 import { Subscription } from 'src/entity/subscription.entity';
 import { SUBSCRIBED_STATUSES } from 'src/services/watch-access';
+
+/** Stripe statuses a subscription never leaves: nothing more is charged. */
+export const ENDED_STATUSES = ['canceled', 'incomplete_expired'] as const;
 
 export type SubscriptionFields = Omit<
   Subscription,
@@ -32,6 +35,13 @@ export class SubscriptionRepository {
   async subscribedTo(creatorId: string): Promise<Subscription[]> {
     return this.repo.find({
       where: { creatorId, status: In([...SUBSCRIBED_STATUSES]) },
+    });
+  }
+
+  /** Their subscribers' subscriptions that haven't ended, paying or not (past due, unpaid…). */
+  async unendedTo(creatorId: string): Promise<Subscription[]> {
+    return this.repo.find({
+      where: { creatorId, status: Not(In([...ENDED_STATUSES])) },
     });
   }
 

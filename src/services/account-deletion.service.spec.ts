@@ -116,6 +116,12 @@ function setUp(options: {
   const youtubeSyncSchedulerService = {
     refreshCache: jest.fn(() => Promise.resolve()),
   };
+  const subscriptionsService = {
+    endForDeletedAccount: jest.fn(() => {
+      calls.push('end subscriptions');
+      return Promise.resolve({ cancelled: 0, refunded: 0 });
+    }),
+  };
 
   const service = new AccountDeletionService(
     dataSource as never,
@@ -126,9 +132,11 @@ function setUp(options: {
     agoraRecordingService as never,
     videoFeedRepository as never,
     youtubeSyncSchedulerService as never,
+    subscriptionsService as never,
   );
   return {
     service,
+    subscriptionsService,
     calls,
     dataSource,
     s3Service,
@@ -142,7 +150,7 @@ function setUp(options: {
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('AccountDeletionService', () => {
-  it('ends live streams, then deletes the Auth0 account, then the data', async () => {
+  it('ends subscriptions and live streams, then deletes the Auth0 account, then the data', async () => {
     const { manager } = fakeManager({});
     const { service, calls, multistreamService, agoraRecordingService } = setUp(
       {
@@ -153,11 +161,30 @@ describe('AccountDeletionService', () => {
 
     await service.deleteAccount(userId);
 
-    expect(calls).toEqual(['end stream', 'auth0', 'transaction']);
+    expect(calls).toEqual([
+      'end subscriptions',
+      'end stream',
+      'auth0',
+      'transaction',
+    ]);
     expect(multistreamService.stopAll).toHaveBeenCalledWith('host-abc');
     expect(agoraRecordingService.stopRecording).toHaveBeenCalledWith(
       'host-abc',
     );
+  });
+
+  it('deletes nothing while Stripe can’t end their subscriptions', async () => {
+    const { manager } = fakeManager({});
+    const { service, calls, dataSource, subscriptionsService } = setUp({
+      manager,
+    });
+    subscriptionsService.endForDeletedAccount.mockRejectedValueOnce(
+      new Error('stripe down'),
+    );
+
+    await expect(service.deleteAccount(userId)).rejects.toThrow('stripe down');
+    expect(calls).not.toContain('auth0');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it('changes nothing in the database if Auth0 refuses', async () => {

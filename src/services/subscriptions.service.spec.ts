@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   NotFoundException,
@@ -33,6 +34,8 @@ function setup(
     email?: string | null | Error;
     /** Rows of people paying the creator now. */
     paying?: Row[];
+    /** Rows of the creator's subscribers' subscriptions that haven't ended. */
+    unended?: Row[];
   } = {},
 ) {
   const creator =
@@ -69,7 +72,12 @@ function setup(
     subscriptions: {
       retrieve: jest.fn(),
       update: jest.fn().mockResolvedValue({}),
+      list: jest.fn().mockReturnValue([]),
+      cancel: jest.fn().mockResolvedValue({}),
     },
+    invoices: { retrieve: jest.fn() },
+    invoicePayments: { list: jest.fn().mockReturnValue([]) },
+    refunds: { create: jest.fn().mockResolvedValue({ id: 're_1' }) },
     billingPortal: {
       configurations: {
         list: jest.fn().mockResolvedValue({ data: [] }),
@@ -91,6 +99,7 @@ function setup(
     latest: jest.fn().mockResolvedValue(opts.latest ?? null),
     upsert: jest.fn().mockResolvedValue(undefined),
     subscribedTo: jest.fn().mockResolvedValue(opts.paying ?? []),
+    unendedTo: jest.fn().mockResolvedValue(opts.unended ?? []),
   };
   const payouts = {
     payableAccountId: jest
@@ -471,6 +480,183 @@ describe('SubscriptionsService', () => {
       await expect(
         service.checkout(fan, creatorId, urls),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('endForDeletedAccount', () => {
+    const sub = (
+      id: string,
+      status = 'active',
+      latest_invoice = `in_${id}`,
+    ) => ({
+      id,
+      status,
+      latest_invoice,
+      metadata: {},
+      items: { data: [] },
+    });
+    const unended = (id: string) => ({
+      source: 'stripe',
+      stripeSubscriptionId: id,
+      status: 'active',
+    });
+
+    it('stops what they subscribe to now, with no refund', async () => {
+      const { service, client } = setup({
+        fan: { stripeCustomerId: 'cus_fan' },
+      });
+      client.subscriptions.list.mockReturnValue([
+        sub('sub_live'),
+        sub('sub_over', 'canceled'),
+        sub('sub_late', 'past_due'),
+      ]);
+      client.subscriptions.retrieve.mockResolvedValue(sub('sub_x'));
+
+      await expect(service.endForDeletedAccount(fan)).resolves.toEqual({
+        cancelled: 2,
+        refunded: 0,
+      });
+      expect(client.subscriptions.list).toHaveBeenCalledWith(
+        expect.objectContaining({ customer: 'cus_fan', status: 'all' }),
+      );
+      expect(
+        (client.subscriptions.cancel.mock.calls as unknown[][]).map(
+          (c) => c[0],
+        ),
+      ).toEqual(['sub_live', 'sub_late']);
+      expect(client.subscriptions.cancel).toHaveBeenCalledWith(
+        'sub_live',
+        { prorate: false, invoice_now: false },
+        { idempotencyKey: 'account-deleted-cancel-sub_live' },
+      );
+      expect(client.refunds.create).not.toHaveBeenCalled();
+    });
+
+    it('stops their subscribers’ subscriptions, refunding the month underway from creator and fee', async () => {
+      const { service, client } = setup({ unended: [unended('sub_fan')] });
+      const order: string[] = [];
+      client.subscriptions.retrieve.mockResolvedValue(sub('sub_fan'));
+      client.invoices.retrieve.mockResolvedValue({
+        id: 'in_sub_fan',
+        status: 'paid',
+        amount_paid: 499,
+      });
+      client.invoicePayments.list.mockReturnValue([
+        {
+          id: 'inpay_1',
+          payment: { type: 'payment_intent', payment_intent: 'pi_1' },
+        },
+      ]);
+      client.refunds.create.mockImplementation(() => {
+        order.push('refund');
+        return Promise.resolve({ id: 're_1' });
+      });
+      client.subscriptions.cancel.mockImplementation(() => {
+        order.push('cancel');
+        return Promise.resolve({});
+      });
+
+      await expect(service.endForDeletedAccount(creatorId)).resolves.toEqual({
+        cancelled: 1,
+        refunded: 1,
+      });
+      expect(client.invoicePayments.list).toHaveBeenCalledWith({
+        invoice: 'in_sub_fan',
+        status: 'paid',
+      });
+      expect(client.refunds.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_intent: 'pi_1',
+          reverse_transfer: true,
+          refund_application_fee: true,
+        }),
+        { idempotencyKey: 'account-deleted-refund-inpay_1' },
+      );
+      // Refund first, so a retry after a failed cancel still refunds.
+      expect(order).toEqual(['refund', 'cancel']);
+    });
+
+    it('refunds nothing when the month underway wasn’t paid', async () => {
+      const { service, client } = setup({ unended: [unended('sub_fan')] });
+      client.subscriptions.retrieve.mockResolvedValue(
+        sub('sub_fan', 'past_due'),
+      );
+      client.invoices.retrieve.mockResolvedValue({
+        id: 'in_sub_fan',
+        status: 'open',
+        amount_paid: 0,
+      });
+
+      await service.endForDeletedAccount(creatorId);
+      expect(client.refunds.create).not.toHaveBeenCalled();
+      expect(client.subscriptions.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips subscriptions already ended or gone from Stripe, and payments already refunded', async () => {
+      const { service, client } = setup({
+        unended: [unended('sub_gone'), unended('sub_over'), unended('sub_fan')],
+      });
+      client.subscriptions.retrieve.mockImplementation((id: string) => {
+        if (id === 'sub_gone')
+          return Promise.reject(
+            Object.assign(new Error('No such subscription'), {
+              type: 'StripeInvalidRequestError',
+              code: 'resource_missing',
+            }),
+          );
+        return Promise.resolve(
+          sub(id, id === 'sub_over' ? 'canceled' : 'active'),
+        );
+      });
+      client.invoices.retrieve.mockResolvedValue({
+        id: 'in_sub_fan',
+        status: 'paid',
+        amount_paid: 499,
+      });
+      client.invoicePayments.list.mockReturnValue([
+        { id: 'inpay_1', payment: { type: 'charge', charge: 'ch_1' } },
+      ]);
+      client.refunds.create.mockRejectedValue(
+        Object.assign(new Error('already refunded'), {
+          type: 'StripeInvalidRequestError',
+          code: 'charge_already_refunded',
+        }),
+      );
+
+      await expect(service.endForDeletedAccount(creatorId)).resolves.toEqual({
+        cancelled: 1,
+        refunded: 0,
+      });
+      expect(
+        (client.subscriptions.cancel.mock.calls as unknown[][]).map(
+          (c) => c[0],
+        ),
+      ).toEqual(['sub_fan']);
+    });
+
+    it('fails, as a 502, when Stripe can’t cancel', async () => {
+      const { service, client } = setup({
+        fan: { stripeCustomerId: 'cus_fan' },
+      });
+      client.subscriptions.list.mockReturnValue([sub('sub_live')]);
+      client.subscriptions.cancel.mockRejectedValue(
+        Object.assign(new Error('down'), { type: 'StripeAPIError' }),
+      );
+
+      await expect(service.endForDeletedAccount(fan)).rejects.toBeInstanceOf(
+        BadGatewayException,
+      );
+    });
+
+    it('asks Stripe nothing for someone who never paid or was paid', async () => {
+      const { service, client } = setup();
+
+      await expect(service.endForDeletedAccount(fan)).resolves.toEqual({
+        cancelled: 0,
+        refunded: 0,
+      });
+      expect(client.subscriptions.list).not.toHaveBeenCalled();
+      expect(client.subscriptions.retrieve).not.toHaveBeenCalled();
     });
   });
 

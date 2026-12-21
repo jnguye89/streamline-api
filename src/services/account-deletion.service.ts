@@ -23,6 +23,7 @@ import { Poster } from 'src/entity/poster.entity';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { MultistreamService } from './multistream.service';
+import { SubscriptionsService } from './subscriptions.service';
 import { AgoraRecordingService } from './third-party/agora/agora-recording.service';
 import { Auth0Service } from './third-party/auth0.service';
 import { S3Service } from './third-party/s3.service';
@@ -65,9 +66,13 @@ export class AccountDeletionService {
     private readonly agoraRecordingService: AgoraRecordingService,
     private readonly videoFeedRepository: VideoFeedRepository,
     private readonly youtubeSyncSchedulerService: YoutubeSyncSchedulerService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async deleteAccount(userId: string): Promise<void> {
+    // First, and it stops the deletion if Stripe fails: better a retry than charges
+    // running on for an account that's gone.
+    await this.subscriptions.endForDeletedAccount(userId);
     await this.endLiveStreams(userId);
     await this.auth0Service.deleteUser(userId);
     const removed = await this.dataSource.transaction((manager) =>
