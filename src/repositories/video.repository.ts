@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { VideoDto, VideoVisibilityDto } from 'src/dto/video.dto';
 import { Video, VideoStatus } from 'src/entity/video.entity';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
-import { In, IsNull, Not, Repository } from 'typeorm';
+import { In, IsNull, LessThan, Not, Repository } from 'typeorm';
 
 @Injectable()
 export class VideoRepository {
@@ -26,6 +26,102 @@ export class VideoRepository {
     const video = this.videoRepo.create({ ...videoDto });
     const savedVideo = await this.videoRepo.save(video);
     return { ...savedVideo };
+  }
+
+  /** The videos a recording was saved as, first part first, deleted ones too. */
+  async findByRecording(recordingSid: string): Promise<Video[]> {
+    return this.videoRepo.find({
+      where: { recordingSid },
+      order: { id: 'ASC' },
+      withDeleted: true,
+    });
+  }
+
+  /** Recordings ended before `before` whose file still hasn't arrived, deleted ones too. */
+  async findStillSaving(before: Date): Promise<Video[]> {
+    return this.videoRepo.find({
+      where: { savingSince: LessThan(before) },
+      order: { id: 'ASC' },
+      withDeleted: true,
+    });
+  }
+
+  /**
+   * The recording's files are in S3: the video gets the first, and each further part becomes a
+   * video of its own with the same settings. Null if that was already done.
+   */
+  async finishSaving(id: number, paths: string[]): Promise<Video | null> {
+    return this.videoRepo.manager.transaction(async (manager) => {
+      const claimed = await manager.update(
+        Video,
+        { id, savingSince: Not(IsNull()) },
+        {
+          videoPath: paths[0],
+          savingSince: null,
+          ...(paths.length > 1 && { title: `Part 1 of ${paths.length}` }),
+        },
+      );
+      if (!claimed.affected) return null;
+      const video = await manager.findOneOrFail(Video, {
+        where: { id },
+        withDeleted: true,
+      });
+      const { user, visibility, rentPriceCents, buyPriceCents } = video;
+      for (const [i, videoPath] of paths.slice(1).entries()) {
+        await manager.insert(Video, {
+          user,
+          visibility,
+          rentPriceCents,
+          buyPriceCents,
+          videoPath,
+          recordingSid: video.recordingSid,
+          title: `Part ${i + 2} of ${paths.length}`,
+          deletedAt: video.deletedAt,
+        });
+      }
+      return video;
+    });
+  }
+
+  /** False when the recording isn't being saved (any more). */
+  async processWhenSaved(id: number): Promise<boolean> {
+    const { affected } = await this.videoRepo.update(
+      { id, savingSince: Not(IsNull()) },
+      { processWhenSaved: true },
+    );
+    return !!affected;
+  }
+
+  /**
+   * Marks a video as queued for enhancing. False when it already is, or is running, unless that
+   * was asked for before `staleBefore`: two presses mustn't pay for it twice.
+   */
+  async claimForEnhancing(id: number, staleBefore: Date): Promise<boolean> {
+    const { affected } = await this.videoRepo
+      .createQueryBuilder()
+      .update(Video)
+      .set({ status: VideoStatus.QUEUED, enhanceRequestedAt: new Date() })
+      .where('id = :id AND savingSince IS NULL', { id })
+      .andWhere(
+        '(status NOT IN (:...busy) OR enhanceRequestedAt IS NULL OR enhanceRequestedAt < :staleBefore)',
+        {
+          busy: [VideoStatus.QUEUED, VideoStatus.PROCESSING],
+          staleBefore,
+        },
+      )
+      .execute();
+    return !!affected;
+  }
+
+  /** There was nothing to save after all. */
+  async giveUpSaving(id: number): Promise<void> {
+    await this.videoRepo.update({ id }, { savingSince: null });
+    await this.videoRepo.softDelete(id);
+  }
+
+  /** Gone for good, unlike softDelete. */
+  async remove(id: number): Promise<void> {
+    await this.videoRepo.delete(id);
   }
 
   async findByVideoPath(path: string): Promise<VideoDto> {
@@ -122,7 +218,7 @@ export class VideoRepository {
   ): Promise<Pick<Video, 'id' | 'videoPath' | 'processedPath'>[]> {
     return this.videoRepo.find({
       select: ['id', 'videoPath', 'processedPath'],
-      where: { durationSeconds: IsNull() },
+      where: { durationSeconds: IsNull(), savingSince: IsNull() },
       order: { id: 'ASC' },
       take: limit,
     });

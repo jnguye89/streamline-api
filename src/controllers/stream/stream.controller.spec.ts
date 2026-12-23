@@ -11,6 +11,7 @@ describe('StreamController: who can watch', () => {
   let controller: StreamController;
   let saved: LiveAudience;
   let start: jest.Mock;
+  let startRecording: jest.Mock;
 
   beforeEach(() => {
     stream = {
@@ -21,6 +22,7 @@ describe('StreamController: who can watch', () => {
       buyPriceCents: null,
     };
     saved = LiveAudience.FREE;
+    startRecording = jest.fn();
     start = jest.fn(() => Promise.resolve([]));
     save = jest.fn(() => Promise.resolve(stream));
     controller = new StreamController(
@@ -29,7 +31,8 @@ describe('StreamController: who can watch', () => {
       { findByChannelName: () => Promise.resolve(stream), save } as never,
       {
         getResourceId: jest.fn(),
-        startRecording: jest.fn(),
+        startRecording,
+        stopRecording: () => Promise.resolve({ filename: 'a.mp4', videoId: 7 }),
       } as never,
       {
         assertCanGoLive: jest.fn(),
@@ -58,6 +61,15 @@ describe('StreamController: who can watch', () => {
   ])('saves %s with the live', async (visibility) => {
     await publish({ visibility });
     expect(stream).toMatchObject({ status: 'live', visibility });
+  });
+
+  it('ends with the saved video, so the app can ask who can watch it', async () => {
+    expect(await controller.stopStream(me, { channelName: 'c' })).toEqual({
+      ok: true,
+      filename: 'a.mp4',
+      videoId: 7,
+    });
+    expect(stream.status).toBe('ended');
   });
 
   it('saves the rent and buy prices with the live', async () => {
@@ -112,6 +124,43 @@ describe('StreamController: who can watch', () => {
       expect(stream).toMatchObject({ status: 'live', audience, visibility });
     },
   );
+
+  it.each([
+    ['podcast_1', undefined],
+    ['podcast_1', true],
+    ['PODCAST_1', true],
+    ['host-1', false],
+  ])(
+    'records %s (isStreaming %s) without going live',
+    async (channelName, isStreaming) => {
+      await controller.publishStream(me, {
+        channelName,
+        isStreaming,
+        multistream: ['twitch'] as never,
+        whoCanWatch: { visibility: VideoVisibility.FREE } as never,
+      });
+      expect(stream).toMatchObject({
+        audience: LiveAudience.PRIVATE,
+        visibility: VideoVisibility.PRIVATE,
+      });
+      expect((start.mock.calls[0] as unknown[])[3]).toEqual([]);
+      expect(startRecording).toHaveBeenCalledWith(channelName);
+    },
+  );
+
+  it('never records or publishes a call', async () => {
+    for (const channelName of ['call_1', ' CALL_1']) {
+      await expect(
+        controller.publishStream(me, { channelName }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        controller.ensureAgoraReady(me, { channelName }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(startRecording).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
 
   it('restreams a live that is not private', async () => {
     await publish(undefined, me, LiveAudience.FREE);

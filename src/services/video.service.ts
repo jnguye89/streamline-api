@@ -24,6 +24,8 @@ import { YoutubeVideoDto } from 'src/dto/youtube-video.dto';
 import { ChannelRepository } from 'src/repositories/channel.repository';
 import { SubscriptionRepository } from 'src/repositories/subscription.repository';
 import { isLockedVideo, lockedCopy } from './watch-access';
+import { Enhancement, enhancementOf } from './enhancement';
+import { VideoQueueService } from './video-queue.service';
 
 const DEFAULT_FEED_LIMIT = 20;
 const MAX_FEED_LIMIT = 100;
@@ -36,9 +38,16 @@ function randomEngagementAmount(): number {
 /** Private videos are for their owner; everyone else is treated as if they don't exist. */
 function canWatch(video: VideoDto, userId?: string): boolean {
   return (
-    video.visibility !== VideoVisibility.PRIVATE ||
+    (video.visibility !== VideoVisibility.PRIVATE && !video.savingSince) ||
     (!!userId && video.user === userId)
   );
+}
+
+/** Before the paths become links: how far enhancing it is, for its owner. */
+function withEnhancement(video: VideoDto, viewerId?: string): VideoDto {
+  return video.user === viewerId
+    ? { ...video, enhancement: enhancementOf(video) }
+    : video;
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -82,6 +91,7 @@ export class VideoService implements OnModuleInit {
     private moderationRepository: ModerationRepository,
     private channelRepository: ChannelRepository,
     private subscriptionRepository: SubscriptionRepository,
+    private videoQueueService: VideoQueueService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -145,6 +155,7 @@ export class VideoService implements OnModuleInit {
     const shown = found.filter(
       (video) =>
         video.visibility !== VideoVisibility.PRIVATE &&
+        !video.savingSince &&
         !hidden.blockedUserIds.has(video.user) &&
         !hidden.reportedVideoIds.has(video.id as number),
     );
@@ -223,7 +234,9 @@ export class VideoService implements OnModuleInit {
     }
 
     return {
-      ...(locked ? lockedCopy(video) : await this.attachSignedUrls(video)),
+      ...(locked
+        ? lockedCopy(video)
+        : await this.attachSignedUrls(withEnhancement(video, userId))),
       source: 'S3',
       resumeTimestamp,
       liked,
@@ -301,7 +314,7 @@ export class VideoService implements OnModuleInit {
       videos.map((video) =>
         isLockedVideo(video, viewerId, subscribed)
           ? lockedCopy(video)
-          : this.attachSignedUrls(video),
+          : this.attachSignedUrls(withEnhancement(video, viewerId)),
       ),
     );
   }
@@ -312,6 +325,8 @@ export class VideoService implements OnModuleInit {
   }
 
   private async attachSignedUrls(video: VideoDto): Promise<VideoDto> {
+    // Its file hasn't arrived, so there's nothing to link to.
+    if (video.savingSince) return { ...video, videoPath: '' };
     const videoPath = await this.s3Service.getSignedUrl(video.videoPath);
     if (!video.processedPath) {
       return { ...video, videoPath } as VideoDto;
@@ -347,6 +362,25 @@ export class VideoService implements OnModuleInit {
       video.visibility,
     );
     return next;
+  }
+
+  /** Starts enhancing a video, or trying again after it failed. Owner only. */
+  async enhance(id: number, userId: string): Promise<Enhancement> {
+    const [video] = await this.videoRepository.findByIds([id]);
+    if (!video) throw new NotFoundException('Video not found');
+    if (video.user !== userId) {
+      throw new ForbiddenException('Only the owner can enhance this video');
+    }
+    const now = enhancementOf(video);
+    if (!now) throw new BadRequestException('This video can’t be enhanced');
+    if (now === 'done' || now === 'running') return now;
+    // Still saving: it's queued once the file is there.
+    if (!(await this.videoRepository.processWhenSaved(id))) {
+      const [saved] = await this.videoRepository.findByIds([id]);
+      if (!saved) throw new NotFoundException('Video not found');
+      await this.videoQueueService.enhance({ id, videoPath: saved.videoPath });
+    }
+    return 'waiting';
   }
 
   /** Deletes a video for its owner, or for an admin. */

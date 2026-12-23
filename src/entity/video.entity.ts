@@ -5,11 +5,14 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   DeleteDateColumn,
+  Index,
 } from 'typeorm';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 
 export enum VideoStatus {
+  /** Never put through the enhancing worker. */
   PENDING = 'pending',
+  QUEUED = 'queued',
   PROCESSING = 'processing',
   COMPLETED = 'completed',
   FAILED = 'failed',
@@ -66,6 +69,27 @@ export class Video {
    */
   @Column({ type: 'float', nullable: true })
   durationSeconds?: number | null;
+
+  /** Agora's id for the recording this came from; its files' names start with it. */
+  @Index()
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  recordingSid?: string | null;
+
+  /**
+   * When the recording was ended, while its file is still on its way to S3. Until this is null
+   * videoPath is a placeholder, and only the owner sees the video.
+   */
+  @Index()
+  @Column({ type: 'timestamp', nullable: true })
+  savingSince?: Date | null;
+
+  /** "Enhance video" was pressed before the file arrived. */
+  @Column({ type: 'boolean', default: false })
+  processWhenSaved!: boolean;
+
+  /** When enhancing was last asked for; one that has taken far too long can be tried again. */
+  @Column({ type: 'timestamp', nullable: true })
+  enhanceRequestedAt?: Date | null;
 
   /** Set automatically on INSERT */
   @CreateDateColumn({ type: 'timestamp', name: 'created_at' })

@@ -217,6 +217,13 @@ describe('ChannelService', () => {
       await expect(service.getFeed()).resolves.toEqual([]);
     });
 
+    it('leaves out a recording that is still saving, keeping it on the list', async () => {
+      videos[0].savingSince = new Date();
+      const [feed] = await service.getFeed();
+      expect(feed.videos.map((v) => v.id)).toEqual([2]);
+      expect((await service.getMine(owner)).videoIds).toEqual([2, 1]);
+    });
+
     it('leaves out blocked owners and reported videos', async () => {
       hidden.reportedVideoIds.add(2);
       const [feed] = await service.getFeed('auth0|viewer');

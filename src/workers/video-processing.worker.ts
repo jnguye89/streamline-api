@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import ffmpeg from 'fluent-ffmpeg';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { VideoRepository } from 'src/repositories/video.repository';
 import { VideoStatus } from 'src/entity/video.entity';
@@ -79,6 +79,23 @@ export class VideoProcessingProcessor extends WorkerHost {
       await this.processVideoWithElevenLabs(videoId, String(job.id ?? Date.now()));
     } else {
       await this.processVideo(videoId, String(job.id ?? Date.now()));
+    }
+  }
+
+  /**
+   * After any failed try, including a crash that process() never got to see. It's only failed
+   * once there are no tries left; until then it's back to waiting.
+   */
+  @OnWorkerEvent('failed')
+  async onFailed(job: Job<{ videoId: string }> | undefined): Promise<void> {
+    if (!job?.data.videoId) return;
+    try {
+      await this.videoRepository.updateProcessingStatus(
+        `videos/original/${job.data.videoId}`,
+        job.finishedOn ? VideoStatus.FAILED : VideoStatus.QUEUED,
+      );
+    } catch (err) {
+      console.error('Could not save the failure of', job.data.videoId, err);
     }
   }
 
@@ -164,11 +181,6 @@ export class VideoProcessingProcessor extends WorkerHost {
     } catch (err) {
       console.error('ElevenLabs video processing failed:', originalKey, err);
 
-      await this.videoRepository.updateProcessingStatus(
-        originalKey,
-        VideoStatus.FAILED,
-      );
-
       throw err;
     } finally {
       this.safeDeleteFile(inputPath);
@@ -224,11 +236,6 @@ export class VideoProcessingProcessor extends WorkerHost {
       console.log('Done:', processedKey);
     } catch (err) {
       console.error('Video processing failed for key:', originalKey, err);
-
-      await this.videoRepository.updateProcessingStatus(
-        originalKey,
-        VideoStatus.FAILED,
-      );
 
       throw err;
     } finally {

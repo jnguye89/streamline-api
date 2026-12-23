@@ -377,7 +377,9 @@ export class ChannelService {
     skip: (video: VideoDto) => boolean,
   ): Promise<ChannelDto | null> {
     const videos = playableVideos(
-      await this.videoRepository.findByIds(channel.videoIds),
+      (await this.videoRepository.findByIds(channel.videoIds)).filter(
+        (video) => !video.savingSince,
+      ),
       channel.userId,
       channel.subscribersOnly,
     );
