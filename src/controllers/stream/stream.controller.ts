@@ -36,6 +36,7 @@ import {
   parseLiveAudience,
   recordingVisibility,
 } from 'src/services/live-audience';
+import { assertNotCall, isPodcastChannel } from 'src/services/channel-kind';
 import { resolveVisibility } from 'src/services/video-visibility';
 
 @Controller('stream')
@@ -85,6 +86,7 @@ export default class StreamController {
     @Body() dto: { channelName: string },
   ) {
     const channelName = this.requireChannelName(dto?.channelName);
+    assertNotCall(channelName);
     await this.userService.assertCanGoLive(user.userId);
     let userSearch = await this.userService.findAuth0User(user.userId);
     if (!userSearch?.auth0UserId) {
@@ -121,6 +123,8 @@ export default class StreamController {
     @Body()
     dto: {
       channelName: string;
+      /** False records without going live, as every podcast does. */
+      isStreaming?: boolean;
       multistream?: StreamPlatform[];
       /** Podcast guests already on the call, tiled beside the host. */
       guestUids?: number[];
@@ -137,6 +141,7 @@ export default class StreamController {
     },
   ): Promise<{ ok: true; multistream: MultistreamStatusDto[] }> {
     const channelName = this.requireChannelName(dto?.channelName);
+    assertNotCall(channelName);
     await this.userService.assertCanGoLive(user.userId);
     const platforms = this.multistreamService.parsePlatforms(dto?.multistream);
     const guestUids = this.parseGuestUids(dto?.guestUids);
@@ -148,7 +153,16 @@ export default class StreamController {
     if (stream.user.auth0UserId !== user.userId) {
       throw new ForbiddenException('Stream belongs to another user');
     }
-    if (dto.whoCanWatch !== undefined) {
+    if (isPodcastChannel(channelName) || dto.isStreaming === false) {
+      // Recording only. Private keeps it off the live list and out of restreams, and saves
+      // the recording as Private, whatever else was sent.
+      Object.assign(stream, {
+        audience: LiveAudience.PRIVATE,
+        visibility: VideoVisibility.PRIVATE,
+        rentPriceCents: null,
+        buyPriceCents: null,
+      });
+    } else if (dto.whoCanWatch !== undefined) {
       const whoCanWatch = resolveVisibility(dto.whoCanWatch, stream);
       // The live would still be public, so don't pretend.
       if (whoCanWatch.visibility === VideoVisibility.PRIVATE) {
@@ -243,7 +257,7 @@ export default class StreamController {
   async stopStream(
     @User() user: UserDto,
     @Body() dto: { channelName: string },
-  ) {
+  ): Promise<{ ok: true; filename?: string; videoId?: number }> {
     const channelName = this.requireChannelName(dto?.channelName);
     const stream =
       await this.agoraStreamRepository.findByChannelName(channelName);
@@ -256,18 +270,19 @@ export default class StreamController {
     stream.status = 'ended';
     await this.agoraStreamRepository.save(stream);
     await this.multistreamService.stopAll(channelName);
-    const filename = this.cloudRecordingEnabled
+    // The saved video, so its owner can say who can watch the replay.
+    const { filename, videoId } = this.cloudRecordingEnabled
       ? await this.agoraRecordingService.stopRecording(channelName)
-      : undefined;
-    return { filename, ok: true };
+      : {};
+    return { filename, videoId, ok: true };
   }
 
   @Post('process')
-  async processVideo(@Body() dto: { fileName: string }) {
+  async processVideo(@User() user: UserDto, @Body() dto: { fileName: string }) {
     if (!dto?.fileName?.trim()) {
       throw new BadRequestException('fileName is required');
     }
-    await this.agoraRecordingService.processVideo(dto.fileName);
+    await this.agoraRecordingService.processVideo(dto.fileName, user.userId);
     return { ok: true };
   }
 

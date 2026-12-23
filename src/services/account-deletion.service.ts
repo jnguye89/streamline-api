@@ -24,7 +24,10 @@ import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository'
 import { VideoFeedRepository } from 'src/repositories/video-feed.repository';
 import { MultistreamService } from './multistream.service';
 import { SubscriptionsService } from './subscriptions.service';
-import { AgoraRecordingService } from './third-party/agora/agora-recording.service';
+import {
+  AgoraRecordingService,
+  DELETED_OWNER,
+} from './third-party/agora/agora-recording.service';
 import { Auth0Service } from './third-party/auth0.service';
 import { S3Service } from './third-party/s3.service';
 import { YoutubeSyncSchedulerService } from './youtube-sync-scheduler.service';
@@ -84,7 +87,7 @@ export class AccountDeletionService {
   /**
    * Stops their broadcasts the way ending a stream normally does. Best effort: a stream that
    * can't be stopped cleanly still gets marked ended, and its heartbeat stops with the app.
-   * Stopping a recording saves it as a video, which the database step then deletes.
+   * Stopping a recording saves it as a video, which the database step then deals with.
    */
   private async endLiveStreams(userId: string): Promise<void> {
     const streams = await this.dataSource.getRepository(AgoraStream).find({
@@ -123,7 +126,11 @@ export class AccountDeletionService {
       withDeleted: true,
     });
     const videoIds = videos.map((v) => v.id);
+    // A recording whose file is still on its way: with the row gone nothing would delete the
+    // file when it arrives, so the row waits for it, ownerless. See finishRecording.
+    const savingIds = videos.filter((v) => v.savingSince).map((v) => v.id);
     for (const video of videos) {
+      if (video.savingSince) continue;
       addKey(video.videoPath);
       addKey(video.processedPath);
       addKey(video.thumbnailUrl);
@@ -131,7 +138,15 @@ export class AccountDeletionService {
     if (videoIds.length) {
       await manager.delete(VideoLike, { videoId: In(videoIds) });
       await manager.delete(VideoProgress, { videoId: In(videoIds) });
-      await manager.delete(Video, { id: In(videoIds) });
+      const saved = videoIds.filter((id) => !savingIds.includes(id));
+      if (saved.length) await manager.delete(Video, { id: In(saved) });
+      if (savingIds.length) {
+        await manager.update(
+          Video,
+          { id: In(savingIds) },
+          { user: DELETED_OWNER, title: null as never, deletedAt: new Date() },
+        );
+      }
     }
 
     // Their activity on other people's videos. Like counts are left as they are.

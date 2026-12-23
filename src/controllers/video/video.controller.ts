@@ -22,6 +22,7 @@ import {
   VideoDto,
   VideoVisibilityDto,
 } from 'src/dto/video.dto';
+import type { Enhancement } from 'src/services/enhancement';
 import { IvsService } from 'src/services/third-party/ivs.services';
 
 @Controller('video')
@@ -111,6 +112,20 @@ export class VideoController {
     const videoId = this.parseVideoId(id);
     if (videoId === null) throw new NotFoundException('Video not found');
     return await this.videoService.setVisibility(videoId, user.userId, body);
+  }
+
+  /** Cleans up its sound and picture in the background; the owner's `enhancement` says how far. */
+  @Post(':id/enhance')
+  @HttpCode(200)
+  async enhance(
+    @User() user: UserModel,
+    @Param('id') id: string,
+  ): Promise<{ enhancement: Enhancement }> {
+    const videoId = this.parseVideoId(id);
+    if (videoId === null) throw new NotFoundException('Video not found');
+    return {
+      enhancement: await this.videoService.enhance(videoId, user.userId),
+    };
   }
 
   @Delete(':id')

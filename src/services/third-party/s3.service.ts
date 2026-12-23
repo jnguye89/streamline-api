@@ -135,7 +135,14 @@ export class S3Service {
 
   /** Every key that starts with `prefix`, across all pages of results. */
   async listKeys(prefix: string): Promise<string[]> {
-    const keys: string[] = [];
+    return (await this.listObjects(prefix)).map(({ key }) => key);
+  }
+
+  /** listKeys, with when each was written. */
+  async listObjects(
+    prefix: string,
+  ): Promise<{ key: string; modified?: Date }[]> {
+    const objects: { key: string; modified?: Date }[] = [];
     let ContinuationToken: string | undefined;
     do {
       const page = await this.s3.send(
@@ -145,12 +152,14 @@ export class S3Service {
           ContinuationToken,
         }),
       );
-      for (const item of page.Contents ?? []) if (item.Key) keys.push(item.Key);
+      for (const { Key, LastModified } of page.Contents ?? []) {
+        if (Key) objects.push({ key: Key, modified: LastModified });
+      }
       ContinuationToken = page.IsTruncated
         ? page.NextContinuationToken
         : undefined;
     } while (ContinuationToken);
-    return keys;
+    return objects;
   }
 
   /** Whether `key` is in the bucket. */

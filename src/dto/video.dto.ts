@@ -1,4 +1,5 @@
 import { VideoStatus } from 'src/entity/video.entity';
+import type { Enhancement } from 'src/services/enhancement';
 import { VideoVisibility } from 'src/enums/video-visibility.enum';
 
 export type VideoSource = 'S3' | 'YOUTUBE';
@@ -21,6 +22,15 @@ export class VideoDto {
   thumbnailUrl?: string;
   /** Seconds; null until it's been read. */
   durationSeconds?: number | null;
+  /** Set while a recording's file hasn't arrived: nothing to play yet, and only its owner sees it. */
+  savingSince?: Date | null;
+  /** Enhance it once its file has arrived. */
+  processWhenSaved?: boolean;
+  enhanceRequestedAt?: Date | null;
+  /** Only told to the owner. */
+  enhancement?: Enhancement;
+  /** Agora's id for the recording it came from. */
+  recordingSid?: string | null;
   /**
    * A Subscribers video for someone not subscribed: listed, but videoPath is empty and there's
    * no processedPath, so it can't be played.

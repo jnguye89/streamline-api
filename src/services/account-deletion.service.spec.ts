@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { AgoraStream } from 'src/entity/agora-stream.entity';
 import { Audio } from 'src/entity/audio.entity';
 import { Stream } from 'src/entity/stream.entity';
@@ -107,7 +108,9 @@ function setUp(options: {
   };
   const multistreamService = { stopAll: jest.fn(() => Promise.resolve()) };
   const agoraRecordingService = {
-    stopRecording: jest.fn(() => Promise.resolve('file.mp4')),
+    stopRecording: jest.fn(() =>
+      Promise.resolve({ filename: 'file.mp4', videoId: 1 }),
+    ),
   };
   const videoFeedRepository = {
     removeVideo: jest.fn(() => Promise.resolve()),
@@ -257,5 +260,27 @@ describe('AccountDeletionService', () => {
 
     await expect(service.deleteAccount(userId)).resolves.toBeUndefined();
     await flush();
+  });
+
+  it('leaves a recording that is still saving for its file to be deleted', async () => {
+    const { manager, deleted, updated } = fakeManager({
+      videos: [
+        { id: 7, videoPath: 'v.mp4' },
+        { id: 8, videoPath: 'placeholder', savingSince: new Date() },
+      ],
+    });
+    const { service, s3Service } = setUp({ manager });
+
+    await service.deleteAccount(userId);
+    await flush();
+
+    expect(deleted.find((d) => d.entity === Video)?.criteria).toEqual({
+      id: In([7]),
+    });
+    expect(updated.find((u) => u.entity === Video)?.values).toMatchObject({
+      user: '',
+      deletedAt: expect.any(Date) as Date,
+    });
+    expect(s3Service.deleteObjects).toHaveBeenCalledWith(['v.mp4']);
   });
 });

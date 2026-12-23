@@ -18,6 +18,7 @@ describe('VideoService: who can watch', () => {
     findFeedIds: jest.Mock;
     isPathOwnedByAnother: jest.Mock;
     create: jest.Mock;
+    processWhenSaved: jest.Mock;
     findByVideoPath: jest.Mock;
   };
   let channels: { syncVideo: jest.Mock; removeVideo: jest.Mock };
@@ -29,6 +30,7 @@ describe('VideoService: who can watch', () => {
     popRandomUnseen: jest.Mock;
   };
   let service: VideoService;
+  let queue: { enhance: jest.Mock };
   /** Who pays whom: subscriber id -> creator ids. */
   let paying: Record<string, string[]>;
   let subscriptions: { subscribedCreatorIds: jest.Mock };
@@ -57,6 +59,7 @@ describe('VideoService: who can watch', () => {
       findFeedIds: jest.fn(() => Promise.resolve([1, 2])),
       isPathOwnedByAnother: jest.fn(() => Promise.resolve(false)),
       create: jest.fn(() => Promise.resolve(video)),
+      processWhenSaved: jest.fn(() => Promise.resolve(!!video.savingSince)),
       findByVideoPath: jest.fn(() => Promise.resolve({})),
     };
     channels = {
@@ -70,6 +73,7 @@ describe('VideoService: who can watch', () => {
       popRandom: jest.fn(() => Promise.resolve([7])),
       popRandomUnseen: jest.fn(() => Promise.resolve([7])),
     };
+    queue = { enhance: jest.fn(() => Promise.resolve()) };
     service = new VideoService(
       {
         getSignedUrl: (key: string) => Promise.resolve(`signed:${key}`),
@@ -92,6 +96,7 @@ describe('VideoService: who can watch', () => {
       } as never,
       channels as never,
       subscriptions as never,
+      queue as never,
     );
   });
 
@@ -155,6 +160,68 @@ describe('VideoService: who can watch', () => {
     it('is not put back in the feed by posting its file again', async () => {
       await service.uploadVideoToDb({ user: owner, videoPath: 'a.mp4' });
       expect(feed.addVideo).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('enhancing', () => {
+    beforeEach(() => {
+      video.videoPath = 'videos/original/a.mp4';
+    });
+
+    it('queues the owner’s video', async () => {
+      await expect(service.enhance(7, owner)).resolves.toBe('waiting');
+      expect(queue.enhance).toHaveBeenCalledWith({
+        id: 7,
+        videoPath: 'videos/original/a.mp4',
+      });
+    });
+
+    it('waits for the file of one that is still saving', async () => {
+      video.savingSince = new Date();
+      await expect(service.enhance(7, owner)).resolves.toBe('waiting');
+      expect(repo.processWhenSaved).toHaveBeenCalledWith(7);
+      expect(queue.enhance).not.toHaveBeenCalled();
+    });
+
+    it('leaves one that is enhanced already', async () => {
+      video.processedPath = 'videos/processed/a.mp4';
+      await expect(service.enhance(7, owner)).resolves.toBe('done');
+      expect(queue.enhance).not.toHaveBeenCalled();
+    });
+
+    it('is for the owner only, and so is how far it is', async () => {
+      await expect(service.enhance(7, 'auth0|other')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(await service.getVideoById(7, owner)).toMatchObject({
+        enhancement: 'none',
+      });
+      expect(await service.getVideoById(7, 'auth0|other')).not.toHaveProperty(
+        'enhancement',
+      );
+    });
+  });
+
+  describe('a recording that is still saving', () => {
+    beforeEach(() => {
+      video.savingSince = new Date();
+    });
+
+    it('is only there for its owner, with nothing to play', async () => {
+      expect(await service.getVideoById(7, 'auth0|other')).toBeNull();
+      expect(await service.getDbVideosByUserId(owner)).toEqual([]);
+      expect(await service.getDbVideosByUserId(owner, owner)).toMatchObject([
+        { id: 7, videoPath: '' },
+      ]);
+      feed.popRandom.mockResolvedValue([7]);
+      expect(await service.getAllVideos()).toEqual([]);
+    });
+
+    it('can already be given who can watch', async () => {
+      await service.setVisibility(7, owner, {
+        visibility: VideoVisibility.SUBSCRIBERS,
+      });
+      expect(repo.updateVisibility).toHaveBeenCalled();
     });
   });
 

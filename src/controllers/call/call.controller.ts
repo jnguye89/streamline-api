@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Post } from '@nestjs/common';
 import { Public } from 'src/auth/public.decorator';
 import { User } from 'src/auth/user.decorator';
 import {
@@ -6,6 +6,7 @@ import {
   CreateViewerTokenDto,
 } from 'src/dto/agora/agora-token.dto';
 import { UserDto } from 'src/dto/user.dto';
+import { isCallChannel, isPodcastChannel } from 'src/services/channel-kind';
 import { AgoraRecordingService } from 'src/services/third-party/agora/agora-recording.service';
 import { AgoraTokenService } from 'src/services/third-party/agora/agora-token.service';
 import { UserService } from 'src/services/user.service';
@@ -35,6 +36,10 @@ export class CallController {
   @Post('agora/viewer-token')
   @Public()
   createAnonymousToken(@Body() dto: CreateViewerTokenDto) {
+    // Only lives have viewers.
+    if (isCallChannel(dto.channel) || isPodcastChannel(dto.channel)) {
+      throw new ForbiddenException('This channel is private');
+    }
     return this.agoraTokenService.createViewerTokens(
       dto.channel,
       dto.ttlSeconds,
