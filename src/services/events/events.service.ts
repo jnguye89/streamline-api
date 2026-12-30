@@ -2,6 +2,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Server } from 'socket.io';
 
+/** Personal rooms carry private notifications, so clients can't join them by name (see room:join). */
+export const USER_ROOM_PREFIX = 'user:';
+
 @Injectable()
 export class EventsService {
     private readonly logger = new Logger(EventsService.name);
@@ -23,6 +26,6 @@ export class EventsService {
     // your turn" when they aren't currently looking at that game at all.
     notifyUser(userId: string, event: string, payload: unknown) {
         if (!this.io) return;
-        this.io.to(`user:${userId}`).emit(event, payload);
+        this.io.to(`${USER_ROOM_PREFIX}${userId}`).emit(event, payload);
     }
 }

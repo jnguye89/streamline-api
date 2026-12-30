@@ -4,6 +4,7 @@ import { DataSource, EntityManager, In } from 'typeorm';
 
 import { AgoraStream } from 'src/entity/agora-stream.entity';
 import { Audio } from 'src/entity/audio.entity';
+import { Follow } from 'src/entity/follow.entity';
 import { Multistream } from 'src/entity/multistream.entity';
 import { Podcast } from 'src/entity/podcast.entity';
 import { Report } from 'src/entity/report.entity';
@@ -50,7 +51,7 @@ export const DELETED_USERNAME = 'Deleted user';
  *    changed, and they can simply try again.
  * 3. In one transaction, delete everything they own or did — videos (and others' likes and
  *    progress on them), likes, watch progress, audio, podcasts, threads, stream history,
- *    stream keys, restreams, integrations and YouTube channels — and anonymize their user row.
+ *    stream keys, restreams, follows, integrations and YouTube channels — and anonymize their user row.
  *    The row stays because other people's chess games point at it.
  * 4. Remove their files from S3 and drop them from the feed, in the background.
  */
@@ -162,6 +163,8 @@ export class AccountDeletionService {
     await manager.delete(Report, { reporterId: userId });
     await manager.delete(UserBlock, { blockerId: userId });
     await manager.delete(UserBlock, { blockedId: userId });
+    await manager.delete(Follow, { followerId: userId });
+    await manager.delete(Follow, { followedId: userId });
     await manager.delete(Thread, { auth0UserId: userId });
     await manager.delete(Channel, { userId });
     await manager.delete(PlannedLive, { userId });

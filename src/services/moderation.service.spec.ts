@@ -70,6 +70,8 @@ function setUp(options: { existingReport?: Partial<Report> } = {}) {
     deleteAccount: jest.fn(() => Promise.resolve()),
   };
 
+  const followRepository = { removeBetween: jest.fn(() => Promise.resolve()) };
+
   const service = new ModerationService(
     moderationRepository as never,
     videoRepository as never,
@@ -78,6 +80,7 @@ function setUp(options: { existingReport?: Partial<Report> } = {}) {
     videoService as never,
     multistreamService as never,
     accountDeletionService as never,
+    followRepository as never,
   );
   return {
     service,
@@ -88,6 +91,7 @@ function setUp(options: { existingReport?: Partial<Report> } = {}) {
     videoService,
     multistreamService,
     accountDeletionService,
+    followRepository,
   };
 }
 
@@ -173,6 +177,17 @@ describe('ModerationService', () => {
       await service.block(reporter, owner);
 
       expect(moderationRepository.block).toHaveBeenCalledWith(reporter, owner);
+    });
+
+    it('ends any following between the two', async () => {
+      const { service, followRepository } = setUp();
+
+      await service.block(reporter, owner);
+
+      expect(followRepository.removeBetween).toHaveBeenCalledWith(
+        reporter,
+        owner,
+      );
     });
 
     it('refuses to block yourself or someone who doesn’t exist', async () => {

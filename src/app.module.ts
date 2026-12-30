@@ -56,6 +56,10 @@ import { ModerationService } from './services/moderation.service';
 import { ModerationRepository } from './repositories/moderation.repository';
 import { ModerationController } from './controllers/moderation.controller';
 import { Report } from './entity/report.entity';
+import { Follow } from './entity/follow.entity';
+import { FollowRepository } from './repositories/follow.repository';
+import { FollowService } from './services/follow.service';
+import { FollowController } from './controllers/follow.controller';
 import { UserBlock } from './entity/user-block.entity';
 import { Subscription } from './entity/subscription.entity';
 import { SubscriptionRepository } from './repositories/subscription.repository';
@@ -185,6 +189,7 @@ import { PosterController } from './controllers/poster.controller';
       Multistream,
       Report,
       UserBlock,
+      Follow,
       Subscription,
       Channel,
       PlannedLive,
@@ -211,6 +216,7 @@ import { PosterController } from './controllers/poster.controller';
     YoutubeChannelController,
     ChessController,
     ModerationController,
+    FollowController,
     ChannelController,
     PlannedLiveController,
     PosterController,
@@ -265,6 +271,8 @@ import { PosterController } from './controllers/poster.controller';
     AccountDeletionService,
     ModerationService,
     ModerationRepository,
+    FollowService,
+    FollowRepository,
     Auth0Service,
     LogService,
     AgoraTokenService,
