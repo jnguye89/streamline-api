@@ -7,6 +7,7 @@ import {
 
 import { REPORT_REASONS, Report, ReportReason } from 'src/entity/report.entity';
 import { AgoraStreamRepository } from 'src/repositories/agora-stream.repository';
+import { FollowRepository } from 'src/repositories/follow.repository';
 import { ModerationRepository } from 'src/repositories/moderation.repository';
 import { UserRepository } from 'src/repositories/user.repository';
 import { VideoRepository } from 'src/repositories/video.repository';
@@ -44,6 +45,7 @@ export class ModerationService {
     private readonly videoService: VideoService,
     private readonly multistreamService: MultistreamService,
     private readonly accountDeletionService: AccountDeletionService,
+    private readonly followRepository: FollowRepository,
   ) {}
 
   async report(reporterId: string, input: ReportInput): Promise<Report> {
@@ -110,6 +112,7 @@ export class ModerationService {
     return report;
   }
 
+  /** Also ends any following between them; unblocking doesn't bring it back. */
   async block(blockerId: string, blockedId: string): Promise<void> {
     if (blockerId === blockedId) {
       throw new BadRequestException('You can’t block yourself');
@@ -117,6 +120,7 @@ export class ModerationService {
     const user = await this.userRepository.getUser(blockedId);
     if (!user || user.deletedAt) throw new NotFoundException('User not found');
     await this.moderationRepository.block(blockerId, blockedId);
+    await this.followRepository.removeBetween(blockerId, blockedId);
   }
 
   unblock(blockerId: string, blockedId: string): Promise<void> {

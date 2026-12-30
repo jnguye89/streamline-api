@@ -101,6 +101,16 @@ export class ModerationRepository {
     await this.blockRepo.delete({ blockerId, blockedId });
   }
 
+  /** Whether either of them has blocked the other. */
+  isBlockedBetween(a: string, b: string): Promise<boolean> {
+    return this.blockRepo.exists({
+      where: [
+        { blockerId: a, blockedId: b },
+        { blockerId: b, blockedId: a },
+      ],
+    });
+  }
+
   /** The users someone has blocked, with what's needed to list them, newest first. */
   async findBlockedUsers(
     blockerId: string,

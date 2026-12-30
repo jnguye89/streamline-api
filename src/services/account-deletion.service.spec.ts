@@ -1,6 +1,7 @@
 import { In } from 'typeorm';
 import { AgoraStream } from 'src/entity/agora-stream.entity';
 import { Audio } from 'src/entity/audio.entity';
+import { Follow } from 'src/entity/follow.entity';
 import { Stream } from 'src/entity/stream.entity';
 import { User } from 'src/entity/user.entity';
 import { Video } from 'src/entity/video.entity';
@@ -224,6 +225,17 @@ describe('AccountDeletionService', () => {
     expect(videoFeedRepository.removeVideo).toHaveBeenCalledWith(7);
     expect(videoFeedRepository.removeVideo).toHaveBeenCalledWith(9);
     expect(videoFeedRepository.forgetUser).toHaveBeenCalledWith(userId);
+  });
+
+  it('deletes who they follow, and who follows them', async () => {
+    const { manager, deleted } = fakeManager({});
+    const { service } = setUp({ manager });
+
+    await service.deleteAccount(userId);
+
+    expect(
+      deleted.filter((d) => d.entity === Follow).map((d) => d.criteria),
+    ).toEqual([{ followerId: userId }, { followedId: userId }]);
   });
 
   it('anonymizes the user row and removes only files in this bucket', async () => {

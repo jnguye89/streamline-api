@@ -17,7 +17,7 @@ import { AgoraTokenService } from 'src/services/third-party/agora/agora-token.se
 import { WsJwtGuard } from 'src/auth/jwt-ws.guard';
 import { getCorsOrigins } from 'src/cors-origins';
 import { JoinRoomDto } from 'src/dto/events/join-room.dto';
-import { EventsService } from 'src/services/events/events.service';
+import { EventsService, USER_ROOM_PREFIX } from 'src/services/events/events.service';
 import { UserService } from 'src/services/user.service';
 
 interface RoomEvent {
@@ -41,6 +41,17 @@ type AuthenticatedSocket = Socket<
   Record<string, never>,
   { userId?: string, guestName?: string, username?: string }
 >;
+
+type Refused = { ok: false; error: string };
+
+/**
+ * Whether clients may name this room: a channel or a chess game, not someone's personal room.
+ * The type check matters: messages aren't validated against their DTOs, and Socket.IO's
+ * join() and to() also accept a list of rooms.
+ */
+function isPublicRoom(roomId: unknown): roomId is string {
+  return typeof roomId === 'string' && !roomId.startsWith(USER_ROOM_PREFIX);
+}
 
 @WebSocketGateway({
   namespace: '/ws',
@@ -86,7 +97,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('user:register')
   onRegisterUser(@ConnectedSocket() client: AuthenticatedSocket): { ok: true } {
     if (client.data.userId) {
-      void client.join(`user:${client.data.userId}`);
+      void client.join(`${USER_ROOM_PREFIX}${client.data.userId}`);
       this.logger.log(
         `user=${client.data.userId} registered for personal notifications (socket=${client.id})`,
       );
@@ -94,13 +105,16 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { ok: true };
   }
 
-  // Join a room
+  // Join a public room (a channel or a chess game). Personal rooms are only
+  // joined through user:register, which takes the user from the token.
   @UseGuards(OptionalWsJwtGuard)
   @SubscribeMessage('room:join')
   async onJoinRoom(
     @MessageBody() body: JoinRoomDto,
     @ConnectedSocket() client: AuthenticatedSocket,
-  ): Promise<{ ok: true; roomId: string }> {
+  ): Promise<{ ok: true; roomId: string } | Refused> {
+    if (!isPublicRoom(body?.roomId)) return this.refuse('room:join', client);
+
     await client.join(body.roomId);
     this.logger.log(
       `user=${client.data.userId} joined room=${body.roomId} (socket=${client.id})`,
@@ -121,7 +135,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async onLeaveRoom(
     @MessageBody() body: JoinRoomDto,
     @ConnectedSocket() client: AuthenticatedSocket,
-  ): Promise<{ ok: true; roomId: string }> {
+  ): Promise<{ ok: true; roomId: string } | Refused> {
+    if (!isPublicRoom(body?.roomId)) return this.refuse('room:leave', client);
+
     await client.leave(body.roomId);
     this.logger.log(
       `user=${client.data.userId} left room=${body.roomId} (socket=${client.id})`,
@@ -139,7 +155,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   onRecordingStart(
     @MessageBody() body: RecordingDto,
     @ConnectedSocket() client: AuthenticatedSocket,
-  ): { ok: true; roomId: string } {
+  ): { ok: true; roomId: string } | Refused {
+    if (!isPublicRoom(body?.roomId)) return this.refuse('recording:started', client);
+
     this.logger.log(
       `user=${client.data.userId} started recording (socket=${client.id})`,
     );
@@ -159,7 +177,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   onRecordingStopped(
     @MessageBody() body: RecordingDto,
     @ConnectedSocket() client: AuthenticatedSocket,
-  ): { ok: true; roomId: string } {
+  ): { ok: true; roomId: string } | Refused {
+    if (!isPublicRoom(body?.roomId)) return this.refuse('recording:stopped', client);
+
     this.logger.log(
       `user=${client.data.userId} stopped recording (socket=${client.id})`,
     );
@@ -177,7 +197,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async onChatSend(
     @MessageBody() body: ChatMessageDto,
     @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
+  ): Promise<{ ok: true } | Refused> {
+    if (!isPublicRoom(body?.roomId)) return this.refuse('chat:send', client);
+
     const payload = {
       userId: client.data.userId ?? client.id,
       username: await this.resolveUsername(client),
@@ -188,6 +210,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`user=${payload.userId} chat in room=${body.roomId}`);
     this.server.to(body.roomId).emit('chat:message', payload);
     return { ok: true };
+  }
+
+  private refuse(event: string, client: AuthenticatedSocket): Refused {
+    this.logger.warn(`Refused ${event} (socket=${client.id})`);
+    return { ok: false, error: 'Room not allowed' };
   }
 
   // The JWT access token payload only carries auth claims (sub, scope, ...),
